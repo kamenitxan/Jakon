@@ -3,13 +3,14 @@ package jakontest.webui
 import cz.kamenitxan.jakon.core.database.DBHelper
 import cz.kamenitxan.jakon.core.model.JakonUser
 import cz.kamenitxan.jakon.utils.security.AuthUtils
+import cz.kamenitxan.jakon.webui.entity.ResetPasswordEmailEntity
 import jakontest.test.HttpBrowser
 import org.scalatest.DoNotDiscover
 import org.scalatest.funsuite.AnyFunSuite
 
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
-import java.util.UUID
+import java.util.{Date, UUID}
 
 /** Forgotten password - both steps. */
 @DoNotDiscover
@@ -70,6 +71,32 @@ class PasswordResetTest extends AnyFunSuite {
 		assert(resetToken(user.id).isEmpty)
 		// user is notified about the change
 		assert(passwordChangedEmails(user.email) == 1)
+	}
+
+	/** Moves expiration of user's reset request an hour to the past. */
+	private def expireResetToken(userId: Int): Unit = {
+		val rpe = DBHelper.withDbConnection(implicit conn => {
+			val stmt = conn.prepareStatement("SELECT * FROM ResetPasswordEmailEntity WHERE user = ?")
+			stmt.setInt(1, userId)
+			DBHelper.selectSingleDeep(stmt)(using implicitly, classOf[ResetPasswordEmailEntity])
+		})
+		rpe.expirationDate = new Date(System.currentTimeMillis() - 60 * 60 * 1000)
+		rpe.update()
+	}
+
+	test("password is not changed with expired reset token") {
+		val user = createUser()
+		val hash = passwordHash(user.id)
+		val browser = new HttpBrowser
+		browser.post("/admin/resetPassword", "email" -> user.email)
+		val token = resetToken(user.id)
+		assert(token.isDefined)
+		expireResetToken(user.id)
+
+		val resp = browser.post("/admin/setPassword", "token" -> token.get, "password" -> "newPassword", "password_check" -> "newPassword")
+		assert(resp.statusCode() == 302)
+		assert(passwordHash(user.id) == hash)
+		assert(passwordChangedEmails(user.email) == 0)
 	}
 
 	test("password is not changed with unknown reset token") {
