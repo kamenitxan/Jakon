@@ -3,7 +3,7 @@ package cz.kamenitxan.jakon
 import cz.kamenitxan.jakon.core.configuration.Settings
 import cz.kamenitxan.jakon.core.database.DBHelper
 import cz.kamenitxan.jakon.core.model.{AclRule, JakonUser}
-import cz.kamenitxan.jakon.core.service.EmailTemplateService
+import cz.kamenitxan.jakon.core.service.{EmailTemplateService, UserService}
 import cz.kamenitxan.jakon.utils.Utils
 import cz.kamenitxan.jakon.utils.mail.EmailTemplateEntity
 
@@ -77,6 +77,16 @@ object JakonInitializer {
 			emailTemplateEntity.create()
 		}
 
+		val tmpl3 = EmailTemplateService.getByName(UserService.PasswordChangedTemplate)
+		if (tmpl3 == null) {
+			val tmpl = Utils.getResourceFromJar("/templates/admin/email/passwordChanged.peb")
+			val emailTemplateEntity = new EmailTemplateEntity()
+			emailTemplateEntity.subject = "Password changed"
+			emailTemplateEntity.from = "admin@jakon.cz"
+			emailTemplateEntity.name = UserService.PasswordChangedTemplate
+			emailTemplateEntity.template = tmpl.getOrElse("passwordChangedTemplate")
+			emailTemplateEntity.create()
+		}
 
 	}
 }

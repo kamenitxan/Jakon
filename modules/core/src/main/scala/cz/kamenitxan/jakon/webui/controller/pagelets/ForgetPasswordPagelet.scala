@@ -62,7 +62,7 @@ class ForgetPasswordPagelet extends AbstractAdminPagelet {
 				PageContext.getInstance().addMessage(MessageSeverity.ERROR, "PASSWORD_CHANGE_NOT_FOUND")
 			} else {
 				rpe.user.password = data.password
-				rpe.user.update()
+				UserService.updateUser(rpe.user, ctx)
 				rpe.delete()
 				PageContext.getInstance().addMessage(MessageSeverity.SUCCESS, "PASSWORD_CHANGED")
 			}

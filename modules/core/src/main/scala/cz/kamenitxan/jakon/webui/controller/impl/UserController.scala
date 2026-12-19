@@ -1,6 +1,8 @@
 package cz.kamenitxan.jakon.webui.controller.impl
 
+import cz.kamenitxan.jakon.core.database.DBHelper
 import cz.kamenitxan.jakon.core.model.JakonUser
+import cz.kamenitxan.jakon.core.service.UserService
 import cz.kamenitxan.jakon.utils.security.AuthUtils
 import cz.kamenitxan.jakon.utils.{PageContext, Utils}
 import cz.kamenitxan.jakon.webui.ModelAndView
@@ -55,7 +57,7 @@ object UserController {
 			}
 		}
 
-		user.update()
+		DBHelper.withDbConnection(implicit conn => UserService.updateUser(user, ctx))
 		ctx.redirect("/admin/profile")
 		new cz.kamenitxan.jakon.webui.Context(Map[String, Any](), "pages/profile")
 	}

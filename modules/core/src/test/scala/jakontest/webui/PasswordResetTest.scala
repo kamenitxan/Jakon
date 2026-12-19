@@ -46,6 +46,16 @@ class PasswordResetTest extends AnyFunSuite {
 		hash
 	})
 
+	private def passwordChangedEmails(email: String): Int = DBHelper.withDbConnection(conn => {
+		val stmt = conn.prepareStatement("SELECT COUNT(*) FROM EmailEntity WHERE addressTo = ? AND template = 'PASSWORD_CHANGED'")
+		stmt.setString(1, email)
+		val rs = stmt.executeQuery()
+		rs.next()
+		val count = rs.getInt(1)
+		stmt.close()
+		count
+	})
+
 	test("password is changed with valid reset token") {
 		val user = createUser()
 		val browser = new HttpBrowser
@@ -58,6 +68,8 @@ class PasswordResetTest extends AnyFunSuite {
 		assert(AuthUtils.checkPassword("newPassword", passwordHash(user.id)))
 		// token can be used only once
 		assert(resetToken(user.id).isEmpty)
+		// user is notified about the change
+		assert(passwordChangedEmails(user.email) == 1)
 	}
 
 	test("password is not changed with unknown reset token") {
@@ -65,6 +77,7 @@ class PasswordResetTest extends AnyFunSuite {
 		val hash = passwordHash(user.id)
 		new HttpBrowser().post("/admin/setPassword", "token" -> "unknown-token", "password" -> "newPassword", "password_check" -> "newPassword")
 		assert(passwordHash(user.id) == hash)
+		assert(passwordChangedEmails(user.email) == 0)
 	}
 
 	test("reset of unknown email does nothing") {

@@ -3,7 +3,8 @@ package cz.kamenitxan.jakon.webui.controller.impl
 import cz.kamenitxan.jakon.core.configuration.Settings
 import cz.kamenitxan.jakon.core.database.annotation.ManyToMany
 import cz.kamenitxan.jakon.core.database.{DBHelper, I18n}
-import cz.kamenitxan.jakon.core.model.{I18nData, JakonObject, Ordered}
+import cz.kamenitxan.jakon.core.model.{I18nData, JakonObject, JakonUser, Ordered}
+import cz.kamenitxan.jakon.core.service.UserService
 import cz.kamenitxan.jakon.logging.Logger
 import cz.kamenitxan.jakon.utils.Utils.*
 import cz.kamenitxan.jakon.utils.{ContextExtension, PageContext, SqlGen, Utils}
@@ -234,7 +235,10 @@ object ObjectController {
 					// new order is calculated here, no separate DB write is needed
 					obj = DBHelper.withDbConnection(implicit conn => obj.asInstanceOf[Ordered].calculateOrder(formOrder))
 				}
-				obj.update()
+				obj match {
+					case user: JakonUser => DBHelper.withDbConnection(implicit conn => UserService.updateUser(user, ctx))
+					case _ => obj.update()
+				}
 			} else {
 				obj.create()
 			}
