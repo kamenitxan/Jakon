@@ -6,9 +6,9 @@ val V = new {
   val jakon = "0.8.0-SNAPSHOT"
 	val log4j = "2.26.1"
 	val circeVersion = "0.14.17"
-	val javalin = "7.2.4"
+	val javalin = "7.3.0"
 	val commonmark = "0.33.0"
-	val pac4j = "6.6.1"
+	val pac4j = "6.7.1"
 }
 
 scalaVersion := V.Scala
@@ -41,7 +41,7 @@ val Dependencies = new {
 				"org.apache.logging.log4j" % "log4j-api" % V.log4j,
 				"org.apache.logging.log4j" % "log4j-core" % V.log4j,
 				"org.apache.logging.log4j" % "log4j-slf4j2-impl" % V.log4j,
-				"org.xerial" % "sqlite-jdbc" % "3.54.1.0",
+				"org.xerial" % "sqlite-jdbc" % "3.55.0.0",
 				"com.mysql" % "mysql-connector-j" % "26.10.0" % Optional,
 				"com.google.guava" % "guava" % "33.8.0-jre",
 				"commons-io" % "commons-io" % "2.22.0",
@@ -59,19 +59,19 @@ val Dependencies = new {
 				"io.circe" %% "circe-parser"% V.circeVersion,
 				//"org.apache.lucene" % "lucene-core" % "7.5.0",
 				//"org.apache.lucene" % "lucene-queryparser" % "7.5.0",
-				"io.github.classgraph" % "classgraph" % "6.0.2",
+				"io.github.classgraph" % "classgraph" % "6.0.3",
 				"com.zaxxer" % "HikariCP" % "7.1.0",
 				"org.pac4j" % "javalin-pac4j" % "8.0.1",
 				"org.pac4j" % "pac4j-oidc" % V.pac4j,
 				"cz.etn" % "email-validator" % "1.4.0",
-				"com.lihaoyi" %% "sourcecode" % "0.4.4"
+				"com.lihaoyi" %% "sourcecode" % "0.4.6"
 			)
 	)
 
 	lazy val shop = Seq(
 		libraryDependencies ++=
 			Seq(
-				"com.stripe" % "stripe-java" % "34.2.0"
+				"com.stripe" % "stripe-java" % "35.0.0"
 			)
 	)
 
@@ -81,7 +81,7 @@ val Dependencies = new {
 			"org.scalatest" %% "scalatest" % "3.2.20" % Test,
 			"org.scalamock" %% "scalamock" % "7.6.3" % Test,
 			"org.scalamock" %% "scalamock-scalatest" % "7.6.3" % Test,
-			"org.seleniumhq.selenium" % "htmlunit3-driver" % "4.52.0" % Test
+			"org.seleniumhq.selenium" % "htmlunit3-driver" % "4.55.0" % Test
 		)
 	)
 }
