@@ -9,7 +9,7 @@ import jakontest.core.template.pebble.{MarkdownEditorSampleTest, Pebble}
 import jakontest.core.template.{AtomicRenderTest, TemplateUtilsTest}
 import jakontest.utils.UtilsUnitTest
 import jakontest.validation.ValidationUnitTest
-import jakontest.webui.{AdminSettingsTest, FieldConformerTest}
+import jakontest.webui.{AdminSettingsTest, FieldConformerTest, PaginationTest}
 import org.scalatest.{BeforeAndAfterAll, Suites}
 
 /**
@@ -18,6 +18,7 @@ import org.scalatest.{BeforeAndAfterAll, Suites}
 class UnitTestRunner extends Suites(
 	new UtilsUnitTest,
 	new FieldConformerTest,
+	new PaginationTest,
 	new ValidationUnitTest,
 	new FunctionHelperTest,
 	new Pebble,

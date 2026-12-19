@@ -3,6 +3,7 @@ package cz.kamenitxan.jakon.webui.controller.pagelets
 import com.sun.management.HotSpotDiagnosticMXBean
 import cz.kamenitxan.jakon.core.dynamic.{Get, Pagelet}
 import cz.kamenitxan.jakon.logging.*
+import cz.kamenitxan.jakon.webui.util.Pagination
 import io.javalin.http.Context
 
 import java.io.{File, FileInputStream, IOException}
@@ -32,10 +33,12 @@ class LogViewerPagelet extends AbstractAdminPagelet {
 				case None => true
 			}
 		}).reverse
+		val pageCount = Math.max(Math.ceil(logs.size / pageSize.toFloat).toInt, 1)
 		mutable.Map[String, Any](
 			"logs" -> logs.slice(from, to).asJava,
 			"pageNumber" -> pageNumber,
-			"pageCount" -> Math.max(Math.ceil(logs.size / pageSize.toFloat), 1),
+			"pageCount" -> pageCount,
+			"pages" -> Pagination.pagesJava(pageNumber, pageCount),
 			"severities" -> Seq(Debug, Info, Warning, cz.kamenitxan.jakon.logging.Error, Critical).map(_.toString).asJava,
 			"selectedSeverity" -> severity.getOrElse("ALL")
 		)

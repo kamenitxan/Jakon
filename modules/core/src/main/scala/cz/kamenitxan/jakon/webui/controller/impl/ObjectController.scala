@@ -13,6 +13,7 @@ import cz.kamenitxan.jakon.webui.ModelAndView
 import cz.kamenitxan.jakon.webui.conform.FieldConformer
 import cz.kamenitxan.jakon.webui.conform.FieldConformer.*
 import cz.kamenitxan.jakon.webui.entity.{Message, MessageSeverity}
+import cz.kamenitxan.jakon.webui.util.Pagination
 import io.javalin.http.Context
 import org.sqlite.{SQLiteErrorCode, SQLiteException}
 
@@ -97,12 +98,14 @@ object ObjectController {
 				}
 				val fields = Utils.getFieldsUpTo(objectClass.get, upperClass).filter(n => !excludedFields.contains(n.getName))
 				val fi = FieldConformer.getEmptyFieldInfos(fields)
+				val pageCount = Math.max(Math.ceil(count / pageSize.toFloat).toInt, 1)
 				new cz.kamenitxan.jakon.webui.Context(Map[String, Any](
 					"objectName" -> objectName,
 					"objects" -> pageItems,
 					"object" -> ocls.getDeclaredConstructor().newInstance(), // used for ObjectExtensions
 					"pageNumber" -> pageNumber,
-					"pageCount" -> Math.max(Math.ceil(count / pageSize.toFloat), 1),
+					"pageCount" -> pageCount,
+					"pages" -> Pagination.pagesJava(pageNumber, pageCount),
 					"objectCount" -> count,
 					"fields" -> fi,
 					"filterParams" -> filterParams.asJava
