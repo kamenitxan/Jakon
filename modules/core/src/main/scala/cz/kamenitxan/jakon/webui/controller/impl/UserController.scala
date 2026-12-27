@@ -19,7 +19,11 @@ import scala.language.postfixOps
   */
 object UserController {
 
-	private val excludedFields = ObjectController.excludedFields ++ Seq("acl")
+	/**
+	  * Fields a user may change on its own profile. Everything else (acl, enabled, emailConfirmed, ...) is neither
+	  * shown nor saved, a new field of the user has to be allowed here explicitly.
+	  */
+	private val EditableFields = Set("username", "email", "firstName", "lastName", "password", "locale")
 
 	def render(ctx: Context): ModelAndView = {
 		if (PageContext.getInstance().getLoggedUser.isEmpty) {
@@ -28,8 +32,7 @@ object UserController {
 			), "pages/unauthorized")
 		}
 		val user = PageContext.getInstance().getLoggedUser.get
-		val fields = Utils.getFieldsUpTo(user.getClass, classOf[Object]).filter(n => !excludedFields.contains(n.getName))
-		val f = FieldConformer.getFieldInfos(user, fields).asJava
+		val f = FieldConformer.getFieldInfos(user, getEditableFields(user)).asJava
 		new cz.kamenitxan.jakon.webui.Context(Map[String, Any](
 			"objectName" -> classOf[JakonUser].getSimpleName,
 			"object" -> user,
@@ -43,35 +46,29 @@ object UserController {
 				"objectName" -> classOf[JakonUser].getSimpleName
 			), "pages/unauthorized")
 		}
-		val params = ctx.formParamMap().asScala
-		val user = PageContext.getInstance().getLoggedUser.get
-		val userFields = Utils.getFieldsUpTo(user.getClass, classOf[Object])
-		
-		for (p <- params.filter(p => !p._1.equals("id"))) {
-			val fieldRefOpt = userFields.find(f => f.getName.equals(p._1))
-			if (fieldRefOpt.isDefined) {
-				val fieldRef = fieldRefOpt.get
-				fieldRef.setAccessible(true)
-				val newValue = p._2.asScala.head.conform(fieldRef)
-				setValue(user, fieldRef, p._1, newValue)
+		val userId = PageContext.getInstance().getLoggedUser.get.id
+		// the user in session may be outdated, saving it would e.g. restore a role removed by an administrator
+		val user = DBHelper.withDbConnection(implicit conn => UserService.getById(userId))
+
+		for (field <- getEditableFields(user) if field.getName != "password") {
+			val value = Option(ctx.formParam(field.getName)).map(_.conform(field)).orNull
+			if (value != null) {
+				field.setAccessible(true)
+				field.set(user, value)
 			}
 		}
+		// the profile form sends the stored hash back when the password is not changed
+		Option(ctx.formParam("password"))
+			.filter(p => p.nonEmpty && !AuthUtils.isPasswordHash(p))
+			.foreach(p => user.password = p)
 
 		DBHelper.withDbConnection(implicit conn => UserService.updateUser(user, ctx))
+		ctx.sessionAttribute("user", user)
 		ctx.redirect("/admin/profile")
 		new cz.kamenitxan.jakon.webui.Context(Map[String, Any](), "pages/profile")
 	}
 
-	private def setValue(user: JakonUser, fieldRef: Field, paramName: String,  value: Any): Unit = {
-		if (value != null) {
-			if (paramName.equals("password")) {
-				// the profile form sends the stored hash back when the password is not changed
-				if (!AuthUtils.isPasswordHash(value.asInstanceOf[String])) {
-					fieldRef.set(user, value)
-				}
-			} else {
-				fieldRef.set(user, value)
-			}
-		}
+	private def getEditableFields(user: JakonUser): Seq[Field] = {
+		Utils.getFieldsUpTo(user.getClass, classOf[Object]).filter(f => EditableFields.contains(f.getName))
 	}
 }

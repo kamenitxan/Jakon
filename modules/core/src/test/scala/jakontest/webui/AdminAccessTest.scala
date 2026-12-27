@@ -3,7 +3,8 @@ package jakontest.webui
 import cz.kamenitxan.jakon.core.configuration.{DeployMode, Settings}
 import cz.kamenitxan.jakon.core.database.DBHelper
 import cz.kamenitxan.jakon.core.model.{AclRule, JakonUser, KeyValueEntity}
-import cz.kamenitxan.jakon.utils.security.CsrfProtection
+import cz.kamenitxan.jakon.core.service.UserService
+import cz.kamenitxan.jakon.utils.security.{AuthUtils, CsrfProtection}
 import jakontest.test.HttpBrowser
 import jakontest.test.HttpBrowser.location
 import jakontest.utils.entity.{TestM2MOwner, TestM2MTag, TestObject}
@@ -145,6 +146,65 @@ class AdminAccessTest extends AnyFunSuite {
 
 		val nonAdmin = createUser(adminAllowed = false)
 		assert(location(browser.login(nonAdmin.email, Password)).isEmpty)
+	}
+
+	private def loadUser(id: Int): JakonUser = DBHelper.withDbConnection(implicit conn => UserService.getById(id))
+
+	private def loggedIn(user: JakonUser): HttpBrowser = {
+		val browser = new HttpBrowser
+		assert(location(browser.login(user.email, Password)).startsWith("/admin/index"))
+		browser
+	}
+
+	test("user can edit own profile but not its role or account state") {
+		val user = createUser(adminAllowed = true)
+		val masterAdmin = createUser(adminAllowed = true, masterAdmin = true)
+		val browser = loggedIn(user)
+
+		val form = browser.get("/admin/profile").body()
+		assert(form.contains("name=\"firstName\""))
+		Seq("acl", "enabled", "emailConfirmed", "published").foreach(f => assert(!form.contains(s"name=\"$f\"")))
+
+		val resp = browser.post("/admin/profile", "firstName" -> "Changed", "acl" -> masterAdmin.acl.id.toString,
+			"emailConfirmed" -> "true", "enabled" -> "false", "id" -> masterAdmin.id.toString)
+		assert(resp.statusCode() == 302)
+
+		val saved = loadUser(user.id)
+		assert(saved.firstName == "Changed")
+		assert(saved.acl.id == user.acl.id)
+		assert(saved.enabled)
+		assert(!saved.emailConfirmed)
+		assert(loadUser(masterAdmin.id).firstName != "Changed")
+		// change is visible in the current session
+		assert(browser.get("/admin/profile").body().contains("Changed"))
+	}
+
+	test("saving profile does not restore role removed during the session") {
+		val user = createUser(adminAllowed = true, masterAdmin = true)
+		val limited = createUser(adminAllowed = true)
+		val browser = loggedIn(user)
+
+		val changed = loadUser(user.id)
+		changed.acl = limited.acl
+		changed.update()
+
+		assert(browser.post("/admin/profile", "firstName" -> "Changed").statusCode() == 302)
+		assert(loadUser(user.id).acl.id == limited.acl.id)
+	}
+
+	test("password is changed in profile only when a new one is sent") {
+		val user = createUser(adminAllowed = true)
+		val browser = loggedIn(user)
+		val newPassword = "newPassword456"
+
+		val originalHash = loadUser(user.id).password
+		// form sends stored hash back when password is not changed
+		browser.post("/admin/profile", "password" -> originalHash, "firstName" -> "Changed")
+		assert(loadUser(user.id).password == originalHash)
+		assert(loadUser(user.id).firstName == "Changed")
+
+		browser.post("/admin/profile", "password" -> newPassword)
+		assert(AuthUtils.checkPassword(newPassword, loadUser(user.id).password))
 	}
 
 	test("account is locked after too many wrong passwords") {
