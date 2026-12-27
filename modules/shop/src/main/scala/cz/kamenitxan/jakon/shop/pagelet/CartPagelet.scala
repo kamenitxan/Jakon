@@ -137,11 +137,11 @@ class CartPagelet extends AbstractPagelet {
 		val shippingIdOpt = Option(data.shippingMethodId).filter(_.nonEmpty).flatMap(s => Try(s.toInt).toOption)
 		val paymentIdOpt = Option(data.paymentMethodId).filter(_.nonEmpty).flatMap(s => Try(s.toInt).toOption)
 		(shippingIdOpt, paymentIdOpt) match {
-			case (Some(sid), Some(pid)) =>
+			case (Some(sid), Some(pid)) if loadShippingMethods.exists(_.id == sid) && loadPaymentMethods.exists(_.id == pid) =>
 				CartService.saveShippingAndPayment(cart.id, sid, pid)
 				redirect(ctx, "/cart/delivery")
 			case _ =>
-				Logger.warn("saveCheckout called without shipping or payment selection")
+				Logger.warn("saveCheckout called without available shipping or payment method")
 				redirect(ctx, "/cart/checkout")
 		}
 		mutable.Map.empty
@@ -152,8 +152,12 @@ class CartPagelet extends AbstractPagelet {
 		val token = getOrSetCartToken(ctx)
 		val cart = CartService.getOrCreateCart(token)
 		val items = CartService.getItems(cart.id)
-		if (items.isEmpty || cart.selectedShippingMethod == null || cart.selectedPaymentMethod == null) {
+		if (items.isEmpty) {
 			redirect(ctx, "/cart")
+			return mutable.Map.empty
+		}
+		if (!hasAvailableMethods(cart)) {
+			redirect(ctx, "/cart/checkout")
 			return mutable.Map.empty
 		}
 		val total = CartService.getTotalPrice(items)
@@ -198,7 +202,7 @@ class CartPagelet extends AbstractPagelet {
 			redirect(ctx, "/cart")
 			return mutable.Map.empty
 		}
-		if (cart.selectedShippingMethod == null || cart.selectedPaymentMethod == null) {
+		if (!hasAvailableMethods(cart)) {
 			redirect(ctx, "/cart/checkout")
 			return mutable.Map.empty
 		}
@@ -345,6 +349,11 @@ class CartPagelet extends AbstractPagelet {
 				"prefillName" -> s"${user.firstName} ${user.lastName}".trim
 			)
 		}
+	}
+
+	/** Shipping and payment are selected and were not disabled in the meantime. */
+	private def hasAvailableMethods(cart: Cart): Boolean = {
+		Option(cart.selectedShippingMethod).exists(_.enabled) && Option(cart.selectedPaymentMethod).exists(_.enabled)
 	}
 
 	private def loadShippingMethods(implicit conn: Connection): Seq[ShippingMethod] = {

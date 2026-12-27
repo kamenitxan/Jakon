@@ -126,7 +126,7 @@ class CartPageletTest extends ShopHttpTestBase {
 		browser.post("/cart/add", "productId" -> product.id.toString)
 		assertOk(browser.get("/cart/checkout"))
 		// shipping and payment not selected yet
-		assertRedirect(browser.get("/cart/delivery"), "/cart")
+		assertRedirect(browser.get("/cart/delivery"), "/cart/checkout")
 		assertRedirect(browser.post("/cart/checkout", "shippingMethodId" -> "x"), "/cart/checkout")
 
 		val shipping = createShipping()
@@ -134,6 +134,50 @@ class CartPageletTest extends ShopHttpTestBase {
 		assertRedirect(browser.post("/cart/checkout",
 			"shippingMethodId" -> shipping.id.toString, "paymentMethodId" -> payment.id.toString), "/cart/delivery")
 		assertOk(browser.get("/cart/delivery"))
+	}
+
+	test("disabled or unknown shipping and payment method can't be selected") {
+		val browser = new Browser
+		browser.post("/cart/add", "productId" -> createProduct().id.toString)
+		val shipping = createShipping()
+		val payment = createPayment()
+		val disabledShipping = createShipping()
+		disabledShipping.enabled = false
+		disabledShipping.update()
+		val disabledPayment = createPayment()
+		disabledPayment.enabled = false
+		disabledPayment.update()
+
+		for ((shippingId, paymentId) <- Seq((disabledShipping.id, payment.id), (shipping.id, disabledPayment.id), (999999, payment.id), (shipping.id, 999999))) {
+			assertRedirect(browser.post("/cart/checkout",
+				"shippingMethodId" -> shippingId.toString, "paymentMethodId" -> paymentId.toString), "/cart/checkout")
+			assert(queryInt("SELECT COUNT(*) FROM Cart WHERE id = ? AND selectedShippingMethod_id IS NULL AND selectedPaymentMethod_id IS NULL", cartId(browser)) == 1)
+		}
+	}
+
+	test("order can't be submitted when selected method was disabled in the meantime") {
+		for (disable <- Seq("shipping", "payment")) {
+			val browser = new Browser
+			browser.post("/cart/add", "productId" -> createProduct().id.toString)
+			val shipping = createShipping()
+			val payment = createPayment()
+			assertRedirect(browser.post("/cart/checkout",
+				"shippingMethodId" -> shipping.id.toString, "paymentMethodId" -> payment.id.toString), "/cart/delivery")
+			if (disable == "shipping") {
+				shipping.enabled = false
+				shipping.update()
+			} else {
+				payment.enabled = false
+				payment.update()
+			}
+
+			val email = unique("buyer") + "@example.com"
+			assertRedirect(browser.get("/cart/delivery"), "/cart/checkout")
+			assertRedirect(browser.post("/cart/submit", deliveryParams(email)*), "/cart/checkout")
+			assert(queryInt("SELECT COUNT(*) FROM ShopOrder WHERE guestEmail = ?", email) == 0)
+			// customer can choose another method
+			assertOk(browser.get("/cart/checkout"))
+		}
 	}
 
 	test("submit order validates cart state and delivery data") {
