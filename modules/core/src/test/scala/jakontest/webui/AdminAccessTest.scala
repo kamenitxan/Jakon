@@ -4,7 +4,7 @@ import cz.kamenitxan.jakon.core.configuration.{DeployMode, Settings}
 import cz.kamenitxan.jakon.core.database.DBHelper
 import cz.kamenitxan.jakon.core.model.{AclRule, JakonObject, JakonUser, KeyValueEntity, Page}
 import cz.kamenitxan.jakon.core.service.UserService
-import cz.kamenitxan.jakon.utils.security.{AuthUtils, CsrfProtection}
+import cz.kamenitxan.jakon.utils.security.{AuthUtils, CsrfProtection, LoginAttemptLimiter}
 import jakontest.test.HttpBrowser
 import jakontest.test.HttpBrowser.location
 import jakontest.utils.entity.{TestM2MOwner, TestM2MTag, TestObject, TestStandaloneFk}
@@ -282,13 +282,57 @@ class AdminAccessTest extends AnyFunSuite {
 		assert(AuthUtils.checkPassword(newPassword, loadUser(user.id).password))
 	}
 
-	test("account is locked after too many wrong passwords") {
+	test("account is locked after too many wrong passwords only for the address they came from") {
 		val user = createUser(adminAllowed = true)
-		val browser = new HttpBrowser
-		(1 to 5).foreach(_ => assert(location(browser.login(user.email, "wrong")).isEmpty))
+		val attacker = new HttpBrowser(Some("203.0.113.1"))
+		(1 to 5).foreach(_ => assert(location(attacker.login(user.email, "wrong")).isEmpty))
 		// correct password is refused while account is locked
-		assert(location(browser.login(user.email, Password)).isEmpty)
+		assert(location(attacker.login(user.email.toUpperCase, Password)).isEmpty)
+		assert(location(attacker.login(user.email, Password)).isEmpty)
+
+		val owner = new HttpBrowser(Some("203.0.113.2"))
+		assert(location(owner.login(user.email, Password)).startsWith("/admin/index"))
 	}
+
+	test("login is refused after too many wrong passwords to different accounts") {
+		val user = createUser(adminAllowed = true)
+		val attacker = new HttpBrowser(Some("203.0.113.3"))
+		(1 to LoginAttemptLimiter.MaxAttemptsPerIp).foreach(i => attacker.login(s"${unique("unknown")}$i@example.com", "wrong"))
+		assert(location(attacker.login(user.email, Password)).isEmpty)
+		assert(location(new HttpBrowser(Some("203.0.113.4")).login(user.email, Password)).startsWith("/admin/index"))
+	}
+
+	test("refused login attempts do not prolong the lock") {
+		var time = 0L
+		val limiter = new LoginAttemptLimiter(() => time)
+		(1 to LoginAttemptLimiter.MaxAttemptsPerAccount).foreach(_ => assert(limiter.tryAttempt("a@example.com", "ip")))
+		time = LoginAttemptLimiter.WindowMillis - 1
+		assert(!limiter.tryAttempt("a@example.com", "ip"))
+		time = LoginAttemptLimiter.WindowMillis
+		assert(limiter.tryAttempt("a@example.com", "ip"))
+	}
+
+	test("successful login resets only attempts to the same account") {
+		val limiter = new LoginAttemptLimiter(() => 0L)
+		def fail(account: Int): Boolean = limiter.tryAttempt(s"$account@example.com", "ip")
+		// own account of the attacker can't be used to reset attempts to other accounts
+		(1 until LoginAttemptLimiter.MaxAttemptsPerIp).foreach(i => {
+			assert(fail(i))
+			assert(limiter.tryAttempt("own@example.com", "ip"))
+			limiter.succeeded("own@example.com", "ip")
+		})
+		assert(fail(100))
+		assert(!fail(101))
+		assert(!limiter.tryAttempt("own@example.com", "ip"))
+	}
+
+	test("addresses from one IPv6 network share the login limit") {
+		val user = createUser(adminAllowed = true)
+		(1 to 5).foreach(i => new HttpBrowser(Some(s"2001:db8:1:2::$i")).login(user.email, "wrong"))
+		assert(location(new HttpBrowser(Some("2001:db8:1:2:a::1")).login(user.email, Password)).isEmpty)
+		assert(location(new HttpBrowser(Some("2001:db8:1:3::1")).login(user.email, Password)).startsWith("/admin/index"))
+	}
+
 
 	test("CSRF token is required for admin POST of logged in user outside DEVEL mode") {
 		val user = createUser(adminAllowed = true, masterAdmin = true)

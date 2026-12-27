@@ -10,8 +10,10 @@ import scala.jdk.OptionConverters.*
 /**
  * HTTP client with its own cookie jar - behaves like a single browser session.
  * Unlike HtmlUnit it can send arbitrary POST requests. Redirects are not followed.
+ *
+ * @param ip if set, requests look like they were sent by proxy for the client with this address
  */
-class HttpBrowser {
+class HttpBrowser(ip: Option[String] = None) {
 	private val cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL)
 	private val client = HttpClient.newBuilder()
 		.cookieHandler(cookies)
@@ -21,17 +23,23 @@ class HttpBrowser {
 	def host: String = s"http://localhost:${Settings.getPort}"
 
 	def get(path: String): HttpResponse[String] = {
-		val request = HttpRequest.newBuilder(URI.create(host + path)).GET().build()
+		val request = newRequest(path).GET().build()
 		client.send(request, HttpResponse.BodyHandlers.ofString())
 	}
 
 	def post(path: String, params: (String, String)*): HttpResponse[String] = {
 		val body = params.map((k, v) => encode(k) + "=" + encode(v)).mkString("&")
-		val request = HttpRequest.newBuilder(URI.create(host + path))
+		val request = newRequest(path)
 			.header("Content-Type", "application/x-www-form-urlencoded")
 			.POST(HttpRequest.BodyPublishers.ofString(body))
 			.build()
 		client.send(request, HttpResponse.BodyHandlers.ofString())
+	}
+
+	private def newRequest(path: String): HttpRequest.Builder = {
+		val builder = HttpRequest.newBuilder(URI.create(host + path))
+		ip.foreach(builder.header("X-Forwarded-For", _))
+		builder
 	}
 
 	/** Logs in through admin login form. */

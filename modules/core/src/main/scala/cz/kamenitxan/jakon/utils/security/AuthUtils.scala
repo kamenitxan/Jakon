@@ -4,17 +4,11 @@ import cz.kamenitxan.jakon.core.model.JakonUser
 import io.javalin.http.{Context, Cookie, SameSite}
 import org.mindrot.jbcrypt.BCrypt
 
-import java.time.LocalDateTime
-import scala.collection.mutable
-
 /**
  * Created by Kamenitxan on 05.08.2025
  */
 object AuthUtils {
 
-	private val maxLoginAttempts = 5
-	private val lockoutMinutes = 10
-	private val loginAttempts = mutable.Map[Int, LoginAttemptInfo]()
 	/** How long a "remember me" login stays valid, in seconds (30 days). */
 	private val rememberMeMaxAgeSeconds = 30 * 24 * 3600
 	private val sessionCookieName = "JSESSIONID"
@@ -53,34 +47,6 @@ object AuthUtils {
 		BCrypt.checkpw(passwordPlaintext, storedHash)
 	}
 
-	def isUnderLoginAttemptLimit(userId: Int): Boolean = {
-		loginAttempts.get(userId) match {
-			case None => true
-			case Some(LoginAttemptInfo(count, last)) =>
-				if (count < maxLoginAttempts) {
-					true
-				} else {
-					val unlockTime = last.plusMinutes(lockoutMinutes)
-					if (LocalDateTime.now().isAfter(unlockTime)) {
-						resetLoginAttempts(userId)
-						true
-					} else {
-						false
-					}
-				}
-		}
-	}
-
-
-	def incrementLoginAttempts(userId: Int): Unit = {
-		val info = loginAttempts.getOrElseUpdate(userId, LoginAttemptInfo(0, LocalDateTime.now()))
-		loginAttempts.put(userId, LoginAttemptInfo(info.unsuccessfulCount + 1, LocalDateTime.now()))
-	}
-
-	def resetLoginAttempts(userId: Int): Unit = {
-		loginAttempts.remove(userId)
-	}
-
 	/**
 	 * Stores user in session. Session id is changed (session attributes are kept) and CSRF token
 	 * is rotated to prevent session fixation.
@@ -106,5 +72,3 @@ object AuthUtils {
 	}
 
 }
-
-case class LoginAttemptInfo(unsuccessfulCount: Int, lastAttempt: LocalDateTime)

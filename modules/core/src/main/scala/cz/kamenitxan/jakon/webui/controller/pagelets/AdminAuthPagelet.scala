@@ -5,7 +5,7 @@ import cz.kamenitxan.jakon.core.database.DBHelper
 import cz.kamenitxan.jakon.core.dynamic.{Get, Pagelet, Post}
 import cz.kamenitxan.jakon.core.service.UserService
 import cz.kamenitxan.jakon.logging.Logger
-import cz.kamenitxan.jakon.utils.security.AuthUtils
+import cz.kamenitxan.jakon.utils.security.{AuthUtils, ClientIp, LoginAttemptLimiter}
 import cz.kamenitxan.jakon.utils.security.oauth.{Facebook, Google, OauthProvider}
 import cz.kamenitxan.jakon.utils.{PageContext, Utils}
 import cz.kamenitxan.jakon.webui.Routes
@@ -47,6 +47,13 @@ class AdminAuthPagelet extends AbstractAdminPagelet {
 			"redirectTo" -> Utils.safeRedirectOr(redirectTo, "")
 		)
 		if (email != null && password != null) {
+			val ip = ClientIp.get(ctx)
+			if (!LoginAttemptLimiter.tryAttempt(email, ip)) {
+				Logger.info(s"Login from $ip refused because of too many login attempts")
+				PageContext.getInstance().messages += new Message(MessageSeverity.ERROR, "TOO_MANY_LOGIN_ATTEMPTS")
+				return model
+			}
+
 			implicit val conn: Connection = DBHelper.getConnection
 			try {
 				val user = UserService.getByEmail(email)
@@ -59,33 +66,25 @@ class AdminAuthPagelet extends AbstractAdminPagelet {
 				if (!user.enabled) {
 					PageContext.getInstance().messages += new Message(MessageSeverity.ERROR, "USER_NOT_ENABLED")
 					Logger.debug("User " + user.username + " is not enabled")
-				} else if (AuthUtils.isUnderLoginAttemptLimit(user.id)) {
-					if (AuthUtils.checkPassword(password, user.password)) {
-						if (Settings.getDeployMode == DeployMode.PRODUCTION && user.acl.masterAdmin && password == "admin") {
-							PageContext.getInstance().addMessage(MessageSeverity.WARNING, "DEFAULT_ADMIN_PASSWORD")
-							ctx.sessionAttribute(PageContext.MESSAGES_KEY, PageContext.getInstance().messages)
-						}
-						AuthUtils.resetLoginAttempts(user.id)
-
-						Logger.info("User " + user.username + " logged in")
-						val remember = ctx.formParam("remember") != null
-						AuthUtils.logIn(ctx, user, remember)
-
-						if (user.acl.adminAllowed) {
-							ctx.redirect(Utils.safeRedirectOr(redirectTo, Routes.AdminPrefix + "/index"))
-						} else {
-							PageContext.getInstance().messages += new Message(MessageSeverity.ERROR, "ADMIN_NOT_ALLOWED")
-						}
-					} else { // wrong password
-						AuthUtils.incrementLoginAttempts(user.id)
-						PageContext.getInstance().messages += new Message(MessageSeverity.ERROR, "WRONG_EMAIL_OR_PASSWORD")
-						Logger.info("User " + user.username + " failed to provide correct password")
+				} else if (AuthUtils.checkPassword(password, user.password)) {
+					if (Settings.getDeployMode == DeployMode.PRODUCTION && user.acl.masterAdmin && password == "admin") {
+						PageContext.getInstance().addMessage(MessageSeverity.WARNING, "DEFAULT_ADMIN_PASSWORD")
+						ctx.sessionAttribute(PageContext.MESSAGES_KEY, PageContext.getInstance().messages)
 					}
-				} else {
-					// too many login attempts
-					AuthUtils.incrementLoginAttempts(user.id)
-					Logger.info("User " + user.username + " failed to login because of too many login attempts")
-					PageContext.getInstance().messages += new Message(MessageSeverity.ERROR, "TOO_MANY_LOGIN_ATTEMPTS")
+					LoginAttemptLimiter.succeeded(email, ip)
+
+					Logger.info("User " + user.username + " logged in")
+					val remember = ctx.formParam("remember") != null
+					AuthUtils.logIn(ctx, user, remember)
+
+					if (user.acl.adminAllowed) {
+						ctx.redirect(Utils.safeRedirectOr(redirectTo, Routes.AdminPrefix + "/index"))
+					} else {
+						PageContext.getInstance().messages += new Message(MessageSeverity.ERROR, "ADMIN_NOT_ALLOWED")
+					}
+				} else { // wrong password
+					PageContext.getInstance().messages += new Message(MessageSeverity.ERROR, "WRONG_EMAIL_OR_PASSWORD")
+					Logger.info("User " + user.username + " failed to provide correct password")
 				}
 			} finally {
 				conn.close()
