@@ -278,25 +278,26 @@ class CartPagelet extends AbstractPagelet {
 		val cancelUrl = s"$baseUrl/order/status?token=${order.token}&paymentError=1"
 		PaymentService.gatewayRedirectUrl(order, successUrl, cancelUrl) match {
 			case Some(url) => ctx.redirect(url, HttpStatus.FOUND)
-			case None => redirect(ctx, s"/cart/success?orderNumber=${order.orderNumber}")
+			case None => redirect(ctx, s"/cart/success?token=${order.token}")
 		}
 		mutable.Map.empty
 	}
 
+	/** Order is found only by its secret token. Order number can be guessed, so it must never be exchanged for the token. */
 	@Get(path = "/success", template = "cart/success")
 	def showSuccess(ctx: Context)(implicit conn: Connection): mutable.Map[String, Any] = {
-		val orderNumber = Option(ctx.queryParam("orderNumber")).getOrElse("")
-		val orderToken = if (orderNumber.nonEmpty) {
-			val stmt = conn.prepareStatement("SELECT token FROM ShopOrder WHERE orderNumber = ? LIMIT 1")
-			stmt.setString(1, orderNumber)
+		val orderToken = Option(ctx.queryParam("token")).getOrElse("")
+		val orderNumber = if (orderToken.nonEmpty) {
+			val stmt = conn.prepareStatement("SELECT orderNumber FROM ShopOrder WHERE token = ? LIMIT 1")
+			stmt.setString(1, orderToken)
 			val rs = stmt.executeQuery()
-			val token = if (rs.next()) rs.getString("token") else ""
+			val number = if (rs.next()) rs.getString("orderNumber") else ""
 			stmt.close()
-			token
+			number
 		} else ""
 		mutable.Map(
 			"orderNumber" -> orderNumber,
-			"orderToken" -> orderToken
+			"orderToken" -> (if (orderNumber.nonEmpty) orderToken else "")
 		)
 	}
 

@@ -3,6 +3,8 @@ package cz.kamenitxan.jakon.shop.it
 import cz.kamenitxan.jakon.shop.payments.TestPaymentGateway
 import org.scalatest.DoNotDiscover
 
+import java.net.http.HttpResponse
+
 @DoNotDiscover
 class CartPageletTest extends ShopHttpTestBase {
 
@@ -10,6 +12,11 @@ class CartPageletTest extends ShopHttpTestBase {
 
 	private def cartId(browser: Browser): Int = {
 		queryInt("SELECT id FROM Cart WHERE token = ?", browser.cookie(CartCookie).get)
+	}
+
+	/** Number of the order from redirect to the success page. */
+	private def submittedOrderNumber(resp: HttpResponse[String]): String = {
+		queryString("SELECT orderNumber FROM ShopOrder WHERE token = ?", location(resp).split("token=")(1))
 	}
 
 	private def login(browser: Browser, email: String): Unit = {
@@ -206,7 +213,7 @@ class CartPageletTest extends ShopHttpTestBase {
 		browser.post("/cart/checkout", "shippingMethodId" -> shipping.id.toString, "paymentMethodId" -> payment.id.toString)
 
 		val resp = browser.post("/cart/submit", deliveryParams()*)
-		val orderNumber = location(resp).split("orderNumber=")(1)
+		val orderNumber = submittedOrderNumber(resp)
 		val orderId = queryInt("SELECT id FROM ShopOrder WHERE orderNumber = ?", orderNumber)
 		assert(queryInt("SELECT product_id FROM ShopOrderItem WHERE order_id = ?", orderId) == xlVariant.id)
 		assert(new java.math.BigDecimal(queryString("SELECT unitPrice FROM ShopOrderItem WHERE order_id = ?", orderId)).compareTo(new java.math.BigDecimal("650")) == 0)
@@ -219,9 +226,9 @@ class CartPageletTest extends ShopHttpTestBase {
 		prepareCheckout(browser)
 		val email = unique("buyer") + "@example.com"
 		val resp = browser.post("/cart/submit", deliveryParams(email)*)
-		assertRedirect(resp, "/cart/success?orderNumber=")
+		assertRedirect(resp, "/cart/success?token=")
 
-		val orderNumber = location(resp).split("orderNumber=")(1)
+		val orderNumber = submittedOrderNumber(resp)
 		val orderId = queryInt("SELECT id FROM ShopOrder WHERE orderNumber = ?", orderNumber)
 		assert(orderId > 0)
 		assert(queryString("SELECT guestEmail FROM ShopOrder WHERE id = ?", orderId) == email)
@@ -237,6 +244,7 @@ class CartPageletTest extends ShopHttpTestBase {
 		val success = browser.get(location(resp))
 		assertOk(success)
 		assert(success.body().contains(orderNumber))
+		assert(success.body().contains("/order/status?" + location(resp).split("\\?")(1)))
 	}
 
 	test("submit order with redirect gateway redirects to payment page") {
@@ -259,7 +267,7 @@ class CartPageletTest extends ShopHttpTestBase {
 		assert(delivery.body().contains(customer.city))
 
 		val resp = browser.post("/cart/submit", deliveryParams(customer.email)*)
-		val orderNumber = location(resp).split("orderNumber=")(1)
+		val orderNumber = submittedOrderNumber(resp)
 		assert(queryInt("SELECT customer_id FROM ShopOrder WHERE orderNumber = ?", orderNumber) == customer.id)
 	}
 
@@ -273,9 +281,19 @@ class CartPageletTest extends ShopHttpTestBase {
 		assert(delivery.body().contains(user.email))
 	}
 
-	test("success page without or with unknown order number") {
+	test("success page doesn't reveal order token for order number") {
+		val order = createOrder()
+		val success = new Browser().get(s"/cart/success?orderNumber=${order.orderNumber}")
+		assertOk(success)
+		assert(!success.body().contains(order.token))
+		assert(!success.body().contains("/order/status"))
+	}
+
+	test("success page without or with unknown token") {
 		val browser = new Browser
 		assertOk(browser.get("/cart/success"))
-		assertOk(browser.get("/cart/success?orderNumber=UNKNOWN"))
+		val unknown = browser.get("/cart/success?token=UNKNOWN")
+		assertOk(unknown)
+		assert(!unknown.body().contains("UNKNOWN"))
 	}
 }
