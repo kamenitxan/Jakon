@@ -16,7 +16,6 @@ import org.apache.commons.io.FileUtils
 import org.apache.commons.lang3.SystemUtils
 
 import java.io.*
-import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.file.*
@@ -28,6 +27,7 @@ import java.util.Date
 import java.util.zip.{ZipEntry, ZipOutputStream}
 import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
+import scala.util.Try
 import scala.util.boundary
 import scala.util.boundary.break
 
@@ -115,6 +115,37 @@ object FileManagerController extends ConditionalPagelet {
 		new cz.kamenitxan.jakon.webui.Context(Map[String, Any](), "objects/fileManagerFrame")
 	}
 
+	/** Path sent by the user is not valid or leads outside of the upload directory. */
+	private class PathNotAllowedException extends RuntimeException("Invalid path")
+
+	/**
+		* Resolves path sent by the user against the upload directory.
+		*
+		* @return normalized path, relative to the working directory in the same way as [[REPOSITORY_BASE_PATH]],
+		*         None if the path is not valid or leads outside of the upload directory
+		*/
+	def resolvePath(userPath: String): Option[Path] = {
+		resolveInRepository(userPath, Paths.get(REPOSITORY_BASE_PATH, userPath))
+	}
+
+	/** Same as [[resolvePath]], but a refused path ends the whole operation. */
+	private def requirePath(userPath: String): Path = {
+		resolvePath(userPath).getOrElse(throw new PathNotAllowedException)
+	}
+
+	/** Same as [[requirePath]], for a file name sent by the user separately from its directory. */
+	private def requireChild(dir: Path, fileName: String): Path = {
+		resolveInRepository(fileName, dir.resolve(fileName)).getOrElse(throw new PathNotAllowedException)
+	}
+
+	private def resolveInRepository(userPath: String, path: => Path): Option[Path] = {
+		val resolved = Try(path.normalize()).toOption.filter(_.startsWith(Paths.get(REPOSITORY_BASE_PATH)))
+		if (resolved.isEmpty) {
+			Logger.warn(s"File manager refused invalid path or path outside of upload directory: '$userPath'")
+		}
+		resolved
+	}
+
 	def executeGet(ctx: Context): Unit = {
 		val request = ctx.req()
 		val response = ctx.res()
@@ -122,11 +153,12 @@ object FileManagerController extends ConditionalPagelet {
 		val action = request.getParameter("action")
 		if ("download" == action) {
 			val path = request.getParameter("path")
-			val file = new File(REPOSITORY_BASE_PATH, path)
-			if (!file.isFile) { // if not a file, it is a folder, show this error.
+			val fileOpt = resolvePath(path).map(_.toFile).filter(_.isFile)
+			if (fileOpt.isEmpty) { // if not a file, it is a folder, show this error.
 				response.sendError(HttpServletResponse.SC_NOT_FOUND, "Resource Not Found")
 				return
 			}
+			val file = fileOpt.get
 			response.setHeader("Content-Type", "application/force-download")
 			response.setHeader("Content-Disposition", "attachment; filename=\"" + MimeUtility.encodeWord(file.getName) + "\"")
 
@@ -155,13 +187,16 @@ object FileManagerController extends ConditionalPagelet {
 
 		} else if ("downloadMultiple" == action) {
 			val toFilename = request.getParameter("toFilename")
-			val items = request.getParameterValues("items[]")
+			val paths = request.getParameterValues("items[]").toSeq.map(resolvePath)
+			if (paths.exists(_.isEmpty)) {
+				response.sendError(HttpServletResponse.SC_NOT_FOUND, "Resource Not Found")
+				return
+			}
 			val baos = new ByteArrayOutputStream
 			var zos: ZipOutputStream = null
 			try {
 				zos = new ZipOutputStream(new BufferedOutputStream(baos))
-				for (item <- items) {
-					val path = Paths.get(REPOSITORY_BASE_PATH, item)
+				for (path <- paths.flatten) {
 					if (Files.exists(path)) {
 						val zipEntry = new ZipEntry(path.getFileName.toString)
 						zos.putNextEntry(zipEntry)
@@ -212,6 +247,8 @@ object FileManagerController extends ConditionalPagelet {
 				fileOperation(ctx.req(), ctx.res())
 			}
 		} catch {
+			case ex: PathNotAllowedException =>
+				setError(ex, ctx.res())
 			case ex@(_: ServletException | _: IOException) =>
 				Logger.error(ex.getMessage, ex)
 				setError(ex, ctx.res())
@@ -270,7 +307,7 @@ object FileManagerController extends ConditionalPagelet {
 			}
 			if (responseJsonObject == null) responseJsonObject = error("generic error : responseJsonObject is null")
 		} catch {
-			case e@(_: IOException | _: ServletException) =>
+			case e@(_: IOException | _: ServletException | _: PathNotAllowedException) =>
 				responseJsonObject = error(e.getMessage)
 		}
 		response.setContentType(JSON_RESPONSE_TYPE)
@@ -310,10 +347,10 @@ object FileManagerController extends ConditionalPagelet {
 		if (isSupportFeature(FileManagerMode.UPLOAD)) {
 			Logger.debug("upload now")
 			try {
-				val destination: String = ctx.formParam("destination")
+				val destination = requirePath(ctx.formParam("destination"))
 
 				ctx.uploadedFiles().forEach(uploadedFile => {
-					val path = Paths.get(REPOSITORY_BASE_PATH + destination, uploadedFile.filename())
+					val path = requireChild(destination, uploadedFile.filename())
 					if (!write(uploadedFile.content(), path)) {
 						Logger.debug("write error")
 						throw new Exception("write error")
@@ -336,6 +373,7 @@ object FileManagerController extends ConditionalPagelet {
 				out.flush()
 
 			} catch {
+				case e: PathNotAllowedException => throw e
 				case e: IOException =>
 					Logger.error("Cannot parse multipart request: item.getInputStream")
 					throw new ServletException("Cannot parse multipart request: item.getInputStream", e)
@@ -352,9 +390,9 @@ object FileManagerController extends ConditionalPagelet {
 		try {
 			val onlyFolders = "true".equalsIgnoreCase(Option.apply(params.get("onlyFolders")).map(_.getAsString).getOrElse("false"))
 			val path = params.get("path").getAsString
-			Logger.debug(s"list path: Paths.get('$REPOSITORY_BASE_PATH', '$path'), onlyFolders: $onlyFolders")
+			Logger.debug(s"list path: '$path', onlyFolders: $onlyFolders")
 			val resultList = new util.ArrayList[JsonObject]
-			val directoryStream = Files.newDirectoryStream(Paths.get(REPOSITORY_BASE_PATH, path))
+			val directoryStream = Files.newDirectoryStream(requirePath(path))
 			try {
 				val dt = new SimpleDateFormat(DATE_FORMAT)
 				directoryStream.asScala.filterNot(p => {
@@ -384,6 +422,7 @@ object FileManagerController extends ConditionalPagelet {
 			json.add("result", arr)
 			json
 		} catch {
+			case e: PathNotAllowedException => throw e
 			case e: Exception =>
 				Logger.error("list:" + e.getMessage, e)
 				error(e.getMessage)
@@ -391,7 +430,7 @@ object FileManagerController extends ConditionalPagelet {
 	}
 
 	private def createFolder(params: JsonObject) = try {
-		val path = Paths.get(REPOSITORY_BASE_PATH, params.get("newPath").getAsString)
+		val path = requirePath(params.get("newPath").getAsString)
 		Logger.debug(s"createFolder path: $path")
 		val createdDirectory = Files.createDirectories(path)
 		val fo = new JakonFile()
@@ -434,9 +473,9 @@ object FileManagerController extends ConditionalPagelet {
 		boundary {
 			try {
 				val paths = params.get("items").asInstanceOf[JsonArray].asScala
-				val newpath = Paths.get(REPOSITORY_BASE_PATH, params.get("newPath").getAsString)
+				val newpath = requirePath(params.get("newPath").getAsString)
 				paths.foreach(obj => {
-					val path = Paths.get(REPOSITORY_BASE_PATH, obj.getAsString)
+					val path = requirePath(obj.getAsString)
 					val mpath = newpath.resolve(path.getFileName)
 					Logger.debug(s"mv $path to $mpath exists? ${Files.exists(mpath)}")
 					if (Files.exists(mpath)) {
@@ -444,7 +483,7 @@ object FileManagerController extends ConditionalPagelet {
 					}
 				})
 				paths.foreach(obj => {
-					val path = Paths.get(REPOSITORY_BASE_PATH, obj.getAsString)
+					val path = requirePath(obj.getAsString)
 					val mpath = newpath.resolve(path.getFileName)
 					Files.move(path, mpath, StandardCopyOption.REPLACE_EXISTING)
 				})
@@ -463,8 +502,8 @@ object FileManagerController extends ConditionalPagelet {
 			val path = params.get("item").getAsString
 			val newpath = params.get("newItemPath").getAsString
 			Logger.debug(s"rename from: $path to: $newpath")
-			val srcFile = new File(REPOSITORY_BASE_PATH, path)
-			val destFile = new File(REPOSITORY_BASE_PATH, newpath)
+			val srcFile = requirePath(path).toFile
+			val destFile = requirePath(newpath).toFile
 			if (srcFile.isFile) {
 				FileUtils.moveFile(srcFile, destFile)
 			}
@@ -482,11 +521,11 @@ object FileManagerController extends ConditionalPagelet {
 	// TODO: smazat i v DB
 	@throws[ServletException]
 	private def remove(params: JsonObject): JsonObject = {
-		val paths = params.get("items").asInstanceOf[JsonArray].asScala
+		// all paths are checked before anything is removed
+		val paths = params.get("items").asInstanceOf[JsonArray].asScala.toSeq.map(i => requirePath(i.getAsString))
 		val error = new StringBuilder
 		val sb = new StringBuilder
-		paths.foreach(obj => {
-			val path = Paths.get(REPOSITORY_BASE_PATH, obj.getAsString)
+		paths.foreach(path => {
 			if (!FileUtils.deleteQuietly(path.toFile)) {
 				val errrMsg = if (error.nonEmpty) {
 					"\n"
@@ -514,7 +553,7 @@ object FileManagerController extends ConditionalPagelet {
 		try {
 			val json = new JsonObject
 			val item: String = params.get("item").getAsString
-			json.add("result", JsonPrimitive(FileUtils.readFileToString(Paths.get(REPOSITORY_BASE_PATH, item).toFile, Charset.defaultCharset())))
+			json.add("result", JsonPrimitive(FileUtils.readFileToString(requirePath(item).toFile, Charset.defaultCharset())))
 			json
 		} catch {
 			case ex: IOException =>
@@ -527,7 +566,7 @@ object FileManagerController extends ConditionalPagelet {
 		try {
 			val path = params.get("item").getAsString
 			Logger.debug(s"editFile path: $path")
-			val srcFile = new File(REPOSITORY_BASE_PATH, path)
+			val srcFile = requirePath(path).toFile
 			val content = params.get("content").getAsString
 			FileUtils.writeStringToFile(srcFile, content, Charset.defaultCharset())
 			success()
@@ -542,12 +581,12 @@ object FileManagerController extends ConditionalPagelet {
 		boundary {
 			try {
 				val paths = params.get("items").asInstanceOf[JsonArray].asScala
-				val newpath = Paths.get(REPOSITORY_BASE_PATH, params.get("newPath").getAsString)
+				val newpath = requirePath(params.get("newPath").getAsString)
 
 				val newFileName = params.get("singleFilename").getAsString
 				paths.foreach(obj => {
 					val path = if (newFileName == null) {
-						Paths.get(REPOSITORY_BASE_PATH, obj.getAsString)
+						requirePath(obj.getAsString)
 					} else {
 						Paths.get(".", newFileName)
 					}
@@ -558,7 +597,7 @@ object FileManagerController extends ConditionalPagelet {
 					}
 				})
 				paths.foreach(obj => {
-					val path = Paths.get(REPOSITORY_BASE_PATH, obj.getAsString)
+					val path = requirePath(obj.getAsString)
 					val mpath = newpath.resolve(if (newFileName == null) path.getFileName
 					else Paths.get(".", newFileName).getFileName)
 					Files.copy(path, mpath, StandardCopyOption.REPLACE_EXISTING)
@@ -574,10 +613,9 @@ object FileManagerController extends ConditionalPagelet {
 	}
 
 	private def compress(params: JsonObject): JsonObject = try {
-		val paths = params.get("items").asInstanceOf[JsonArray].asScala.toSeq
-		val paramDest = params.get("destination").getAsString
-		val dest = Paths.get(REPOSITORY_BASE_PATH, paramDest)
-		val zip = dest.resolve(params.get("compressedFilename").getAsString)
+		val paths = params.get("items").asInstanceOf[JsonArray].asScala.toSeq.map(i => requirePath(i.getAsString))
+		val dest = requirePath(params.get("destination").getAsString)
+		val zip = requireChild(dest, params.get("compressedFilename").getAsString)
 		if (Files.exists(zip)) {
 			return error(zip.toString + AlreadyExists)
 		}
@@ -585,12 +623,11 @@ object FileManagerController extends ConditionalPagelet {
 		env.put("create", "true")
 		var zipped = false
 
-		val appDir = dest.toAbsolutePath.toString.replace("upload/basePath", "")
-		val zipfs = FileSystems.newFileSystem(URI.create(s"jar:file:$appDir" + zip.toString), env)
+		// must not be opened by URI, encoded characters in the file name would be decoded after the path was checked
+		val zipfs = FileSystems.newFileSystem(zip, env)
 		try {
-			paths.foreach(path => {
-				val realPath = Paths.get(REPOSITORY_BASE_PATH, path.getAsString)
-				if (Files.isDirectory(realPath)) Files.walkFileTree(Paths.get(REPOSITORY_BASE_PATH, path.getAsString), new SimpleFileVisitor[Path]() {
+			paths.foreach(realPath => {
+				if (Files.isDirectory(realPath)) Files.walkFileTree(realPath, new SimpleFileVisitor[Path]() {
 					@throws[IOException]
 					override def preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult = {
 						Files.createDirectories(zipfs.getPath(dir.toString.substring(dest.toString.length)))
@@ -606,7 +643,7 @@ object FileManagerController extends ConditionalPagelet {
 					}
 				})
 				else {
-					val pathInZipFile = zipfs.getPath("/", realPath.toString.substring(REPOSITORY_BASE_PATH.length + paramDest.length))
+					val pathInZipFile = zipfs.getPath("/", realPath.toString.substring(dest.toString.length))
 					val pathInZipFolder = pathInZipFile.getParent
 					if (!Files.isDirectory(pathInZipFolder)) {
 						Files.createDirectories(pathInZipFolder)

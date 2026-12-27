@@ -1,12 +1,20 @@
 package jakontest.webui
 
-import jakontest.test.TestBase
+import com.google.gson.{JsonObject, JsonParser}
+import cz.kamenitxan.jakon.webui.controller.impl.FileManagerController
+import cz.kamenitxan.jakon.webui.controller.impl.FileManagerController.REPOSITORY_BASE_PATH
+import jakontest.test.{HttpBrowser, TestBase}
+import org.apache.commons.io.FileUtils
 import org.apache.commons.lang3.SystemUtils
 import org.scalatest.DoNotDiscover
 
 import java.io.DataOutputStream
+import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.net.{HttpURLConnection, URI}
+import java.nio.file.{Files, Paths}
+import java.util.zip.ZipFile
 import scala.io.Source
+import scala.util.Using
 
 @DoNotDiscover
 class FileManagerTest extends TestBase {
@@ -430,4 +438,145 @@ class FileManagerTest extends TestBase {
 		assert(res.contains("\"success\":false"))
 	}
 
+	private val Secret = "secret content"
+	private val outside = Paths.get("fmOutside")
+	private val secretFile = outside.resolve("secret.txt")
+	private val inside = Paths.get(REPOSITORY_BASE_PATH, "basePath", "fmPathTest")
+	private val insideFile = inside.resolve("file.txt")
+
+	/** Runs the test with one file in upload directory and one outside of it. */
+	private def withFiles(test: => Unit): Unit = {
+		def clean(): Unit = Seq(outside, inside).foreach(d => FileUtils.deleteQuietly(d.toFile))
+
+		clean()
+		Files.createDirectories(outside)
+		Files.writeString(secretFile, Secret)
+		Files.createDirectories(inside)
+		Files.writeString(insideFile, "inside")
+		try {
+			test
+		} finally {
+			clean()
+		}
+	}
+
+	private def send(contentType: String, body: String): String = {
+		val request = HttpRequest.newBuilder(URI.create(new HttpBrowser().host + "/admin/files/test"))
+			.header("Content-Type", contentType)
+			.POST(HttpRequest.BodyPublishers.ofString(body))
+			.build()
+		HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString()).body()
+	}
+
+	private def call(json: String): String = send("application/json;charset=utf-8", json)
+
+	private def isSuccess(response: String): Boolean = {
+		JsonParser.parseString(response).getAsJsonObject.get("result") match {
+			case o: JsonObject => o.get("success").getAsBoolean
+			case _ => true
+		}
+	}
+
+	private def assertRefused(json: String): Unit = {
+		val response = call(json)
+		assert(!isSuccess(response), json)
+		assert(response.contains("Invalid path"), json)
+		assertUntouched(json)
+	}
+
+	private def assertUntouched(clue: String): Unit = {
+		assert(outside.toFile.list().toSeq == Seq("secret.txt"), clue)
+		assert(Files.readString(secretFile) == Secret, clue)
+		assert(Files.readString(insideFile) == "inside", clue)
+	}
+
+	test("file manager - path is resolved only inside of upload directory") { _ =>
+		val file = Paths.get(REPOSITORY_BASE_PATH, "basePath", "a.txt")
+		Seq("/basePath/a.txt", "basePath/a.txt", "/basePath/x/../a.txt", s"../$REPOSITORY_BASE_PATH/basePath/a.txt")
+			.foreach(p => assert(FileManagerController.resolvePath(p).contains(file), p))
+		Seq("", "/").foreach(p => assert(FileManagerController.resolvePath(p).contains(Paths.get(REPOSITORY_BASE_PATH)), p))
+
+		Seq("..", "/..", "../a.txt", "/basePath/../../a.txt", s"../${REPOSITORY_BASE_PATH}2/a.txt", "a\u0000.txt", null)
+			.foreach(p => assert(FileManagerController.resolvePath(p).isEmpty, s"path: $p"))
+	}
+
+	test("file manager - files outside of upload directory can't be read") { _ =>
+		withFiles {
+			val browser = new HttpBrowser
+			val prefix = "/admin/files/test?action="
+			val valid = browser.get(prefix + "download&path=/basePath/fmPathTest/file.txt")
+			assert(valid.statusCode() == 200)
+			assert(valid.body() == "inside")
+
+			assert(browser.get(prefix + "download&path=../fmOutside/secret.txt").statusCode() == 404)
+			assert(browser.get(prefix + "downloadMultiple&toFilename=a.zip&items%5B%5D=/basePath/fmPathTest/file.txt"
+				+ "&items%5B%5D=../fmOutside/secret.txt").statusCode() == 404)
+
+			assert(call("""{"action":"list","path":"/basePath/fmPathTest"}""").contains("file.txt"))
+			assertRefused("""{"action":"list","path":"/../fmOutside"}""")
+			assertRefused("""{"action":"getContent","item":"/../fmOutside/secret.txt"}""")
+		}
+	}
+
+	test("file manager - files outside of upload directory can't be changed") { _ =>
+		assume(!SystemUtils.IS_OS_WINDOWS)
+		withFiles {
+			val in = "/basePath/fmPathTest"
+			Seq(
+				"""{"action":"createFolder","newPath":"/../fmOutside/new"}""",
+				"""{"action":"edit","item":"/../fmOutside/secret.txt","content":"changed"}""",
+				"""{"action":"rename","item":"/../fmOutside/secret.txt","newItemPath":"/basePath/fmPathTest/stolen.txt"}""",
+				s"""{"action":"rename","item":"$in/file.txt","newItemPath":"/../fmOutside/new.txt"}""",
+				s"""{"action":"move","items":["/../fmOutside/secret.txt"],"newPath":"$in"}""",
+				s"""{"action":"move","items":["$in/file.txt"],"newPath":"/../fmOutside"}""",
+				s"""{"action":"copy","items":["/../fmOutside/secret.txt"],"newPath":"$in","singleFilename":"stolen.txt"}""",
+				s"""{"action":"copy","items":["$in/file.txt"],"newPath":"/../fmOutside","singleFilename":"new.txt"}""",
+				// valid item is not removed when another one is refused
+				s"""{"action":"remove","items":["$in/file.txt","/../fmOutside/secret.txt"]}""",
+				s"""{"action":"compress","items":["/../fmOutside"],"destination":"$in","compressedFilename":"a.zip"}""",
+				s"""{"action":"compress","items":["$in/file.txt"],"destination":"/../fmOutside","compressedFilename":"a.zip"}""",
+				s"""{"action":"compress","items":["$in/file.txt"],"destination":"$in","compressedFilename":"../../../fmOutside/a.zip"}""",
+				s"""{"action":"compress","items":["$in/file.txt"],"destination":"$in","compressedFilename":"${secretFile.toAbsolutePath.resolveSibling("a.zip")}"}"""
+			).foreach(assertRefused)
+			assert(inside.toFile.list().toSeq == Seq("file.txt"))
+		}
+	}
+
+	test("file manager - encoded characters in name of compressed file are not decoded") { _ =>
+		assume(!SystemUtils.IS_OS_WINDOWS)
+		withFiles {
+			val name = "%2e%2e%2f%2e%2e%2f%2e%2e%2ffmOutside%2fa.zip"
+			assert(isSuccess(call(
+				s"""{"action":"compress","items":["/basePath/fmPathTest/file.txt"],"destination":"/basePath/fmPathTest","compressedFilename":"$name"}""")))
+			assertUntouched(name)
+			Using.resource(new ZipFile(inside.resolve(name).toFile))(zip => assert(zip.getEntry("file.txt") != null))
+		}
+	}
+
+	private def upload(destination: String, fileName: String): String = {
+		val boundary = "fmPathTestBoundary"
+		val body = Seq(s"--$boundary", "Content-Disposition: form-data; name=\"destination\"", "", destination,
+			s"--$boundary", s"Content-Disposition: form-data; name=\"file-0\"; filename=\"$fileName\"", "Content-Type: text/plain", "",
+			"uploaded", s"--$boundary--", "").mkString("\r\n")
+		send(s"multipart/form-data; boundary=$boundary", body)
+	}
+
+	test("file manager - file can't be uploaded outside of upload directory") { _ =>
+		assume(!SystemUtils.IS_OS_WINDOWS)
+		withFiles {
+			assert(isSuccess(upload("/basePath/fmPathTest", "uploaded.txt")))
+			assert(Files.readString(inside.resolve("uploaded.txt")) == "uploaded")
+
+			val refused = upload("/../fmOutside", "new.txt")
+			assert(!isSuccess(refused))
+			assert(refused.contains("Invalid path"))
+			assertUntouched("destination")
+
+			// path in the file name is either removed by the server or refused
+			Seq("new.txt", "secret.txt").foreach(name => {
+				upload("/basePath/fmPathTest", s"../../../fmOutside/$name")
+				assertUntouched(name)
+			})
+		}
+	}
 }
