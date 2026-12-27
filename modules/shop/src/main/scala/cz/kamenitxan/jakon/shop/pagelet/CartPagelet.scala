@@ -9,6 +9,7 @@ import cz.kamenitxan.jakon.shop.entity.*
 import cz.kamenitxan.jakon.shop.payments.PaymentService
 import cz.kamenitxan.jakon.shop.service.{CartService, ProductVariantService}
 import cz.kamenitxan.jakon.utils.mail.EmailEntity
+import cz.kamenitxan.jakon.validation.validators.Positive
 import io.javalin.http.{Context, Cookie, HttpStatus, SameSite}
 
 import java.math.BigDecimal
@@ -64,7 +65,14 @@ class CartPagelet extends AbstractPagelet {
 	}
 
 	/** productId is id of the chosen variant - variant is a standalone product. */
-	case class AddData(productId: String, quantity: String)
+	case class AddData(productId: String, @Positive quantity: String)
+
+	/** Failed validation of [[addToCart]] redirects here. */
+	@Get(path = "/add", template = "cart/step1")
+	def showAdd(ctx: Context): mutable.Map[String, Any] = {
+		redirect(ctx, "/cart")
+		mutable.Map.empty
+	}
 
 	@Post(path = "/add")
 	def addToCart(ctx: Context, data: AddData)(implicit conn: Connection): mutable.Map[String, Any] = {

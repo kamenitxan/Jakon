@@ -90,6 +90,27 @@ class CartPageletTest extends ShopHttpTestBase {
 		}
 	}
 
+	test("product can't be added with invalid quantity") {
+		val browser = new Browser
+		val product = createProduct()
+		for (quantity <- Seq("-10", "0", "x", "")) {
+			val resp = browser.post("/cart/add", "productId" -> product.id.toString, "quantity" -> quantity)
+			assertRedirect(resp, "/cart")
+			// customer ends in the cart
+			assertRedirect(browser.get(location(resp)), "/cart")
+			assertOk(browser.get("/cart"))
+		}
+		assert(queryInt("SELECT COUNT(*) FROM CartItem WHERE product_id = ?", product.id) == 0)
+	}
+
+	test("negative quantity in query string is refused") {
+		val browser = new Browser
+		val product = createProduct()
+		// validation checks only form params
+		browser.post("/cart/add?quantity=-10", "productId" -> product.id.toString)
+		assert(queryInt("SELECT COUNT(*) FROM CartItem WHERE product_id = ?", product.id) == 0)
+	}
+
 	test("add to cart without valid product id does nothing") {
 		val browser = new Browser
 		assertRedirect(browser.post("/cart/add", "productId" -> "not-a-number"), "/cart")

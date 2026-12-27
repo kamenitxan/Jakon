@@ -112,7 +112,7 @@
             <label class="label">
               <span class="label-text">{{ i18n("common", "QUANTITY") | default("Množství") }}</span>
             </label>
-            <input type="number" name="quantity" value="1" min="1" max="{{ product.stockQuantity | default(99) }}" class="input input-bordered w-24" />
+            <input type="number" name="quantity" value="1" min="1" required max="{{ product.stockQuantity | default(99) }}" class="input input-bordered w-24" />
           </div>
           <div class="flex-1 flex items-end">
             <button type="submit" id="addToCartBtn" class="btn btn-primary btn-lg w-full">

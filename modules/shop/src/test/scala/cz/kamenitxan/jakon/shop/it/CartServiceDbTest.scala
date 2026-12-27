@@ -49,6 +49,20 @@ class CartServiceDbTest extends AnyFunSuite with ShopDbSupport {
 		})
 	}
 
+	test("addItem refuses zero and negative quantity") {
+		withConn(implicit conn => {
+			val cart = CartService.getOrCreateCart(unique("token"))
+			val product = createProduct()
+			CartService.addItem(cart.id, product.id, 5)
+			for (quantity <- Seq(0, -1)) {
+				intercept[IllegalArgumentException] {
+					CartService.addItem(cart.id, product.id, quantity)
+				}
+			}
+			assert(CartService.getItems(cart.id).map(_.quantity) == Seq(5))
+		})
+	}
+
 	test("updateItemQuantity changes quantity and removes item when quantity is zero") {
 		withConn(implicit conn => {
 			val cart = CartService.getOrCreateCart(unique("token"))
