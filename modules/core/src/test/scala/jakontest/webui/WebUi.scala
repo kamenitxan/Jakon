@@ -1,11 +1,12 @@
 package jakontest.webui
 
+import cz.kamenitxan.jakon.core.configuration.{ConfigurationInitializer, DeployMode}
 import cz.kamenitxan.jakon.core.database.DBHelper
 import cz.kamenitxan.jakon.core.model.BasicJakonObject
 import cz.kamenitxan.jakon.core.service.UserService
 import cz.kamenitxan.jakon.webui.api.AbstractRequest
 import cz.kamenitxan.jakon.webui.functions.{AdminPebbleExtension, GetAttributeTypeFun, LinkFun}
-import jakontest.test.TestBase
+import jakontest.test.{HttpBrowser, TestBase}
 import org.scalatest.DoNotDiscover
 
 @DoNotDiscover
@@ -57,5 +58,19 @@ class WebUi extends TestBase {
 
 			assert(checkPageLoad()(f.driver))
 		})
+	}
+
+	test("error page doesn't contain details about the exception") { _ =>
+		// deploy mode in Settings is changed by other tests
+		assume(ConfigurationInitializer.getConf.get("deployMode").contains(DeployMode.PRODUCTION.name()), "error page is shown only in PRODUCTION mode")
+
+		// TestPagelet is registered by PageletTest
+		val resp = new HttpBrowser().get("/pagelet/throw")
+		assert(resp.statusCode() == 500)
+		// rendered template, not the fallback
+		assert(resp.body().contains("page-header"))
+		for (detail <- Seq("secretExceptionMessage", "Exception", "\tat ", ".scala:")) {
+			assert(!resp.body().contains(detail), s"detail: $detail")
+		}
 	}
 }

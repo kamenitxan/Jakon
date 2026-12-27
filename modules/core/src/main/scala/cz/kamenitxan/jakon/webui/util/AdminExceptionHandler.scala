@@ -4,9 +4,7 @@ import cz.kamenitxan.jakon.core.configuration.Settings
 import cz.kamenitxan.jakon.logging.Logger
 import io.javalin.http.{Context, ExceptionHandler}
 
-import java.io.{PrintWriter, StringWriter}
-import scala.jdk.CollectionConverters.*
-import scala.language.postfixOps
+import java.util
 
 class AdminExceptionHandler extends ExceptionHandler[Exception] {
 
@@ -14,18 +12,10 @@ class AdminExceptionHandler extends ExceptionHandler[Exception] {
 		Logger.error("", e)
 		ctx.status(500)
 
-
-		val sw = new StringWriter
-		e.printStackTrace(new PrintWriter(sw))
-		val model = Map(
-			"exception" -> sw.toString
-		)
-
 		try {
-			ctx.result(Settings.getAdminEngine.render("errors/500", model asJava, ctx))
+			ctx.result(Settings.getAdminEngine.render("errors/500", new util.HashMap[String, AnyRef](), ctx))
 		} catch {
 			case _: Exception => ctx.result("<html><body><h2>500 Internal Server Error</h2></body></html>")
 		}
-
 	}
 }

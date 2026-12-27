@@ -31,6 +31,11 @@ class TestPagelet extends AbstractPagelet {
 		)
 	}
 
+	@Get(path = "/throw", template = "pagelet/examplePagelet")
+	def throwEx(): mutable.Map[String, Any] = {
+		throw new IllegalStateException("secretExceptionMessage")
+	}
+
 	@Post(path = "/post", template = "pagelet/ExamplePagelet")
 	def post(ctx: Context): mutable.Map[String, Any] = {
 		redirect(ctx, "/pagelet/get")

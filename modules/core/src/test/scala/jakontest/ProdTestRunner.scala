@@ -24,8 +24,8 @@ class ProdTestRunner extends Suites(
 	new ApiTest,
 	new ObjectControllerTest,
 	new FileManagerTest,
-	new WebUi,
 	new PageletTest,
+	new WebUi,
 	new JsonPageletTest,
 	new ObjectExtensionTest
 ) with BeforeAndAfterAll {
