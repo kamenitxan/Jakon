@@ -76,6 +76,20 @@ class CartPageletTest extends ShopHttpTestBase {
 		assertRedirect(browser.post("/cart/update", "itemId" -> "abc", "quantity" -> "x"), "/cart")
 	}
 
+	test("items in cart of another visitor can't be changed") {
+		val owner = new Browser
+		owner.post("/cart/add", "productId" -> createProduct().id.toString, "quantity" -> "2")
+		val itemId = queryInt("SELECT id FROM CartItem WHERE cart_id = ?", cartId(owner))
+
+		val withoutCart = new Browser
+		val withOwnCart = new Browser
+		withOwnCart.post("/cart/add", "productId" -> createProduct().id.toString)
+		for (browser <- Seq(withoutCart, withOwnCart); quantity <- Seq("9", "0")) {
+			assertRedirect(browser.post("/cart/update", "itemId" -> itemId.toString, "quantity" -> quantity), "/cart")
+			assert(queryInt("SELECT quantity FROM CartItem WHERE id = ?", itemId) == 2)
+		}
+	}
+
 	test("add to cart without valid product id does nothing") {
 		val browser = new Browser
 		assertRedirect(browser.post("/cart/add", "productId" -> "not-a-number"), "/cart")

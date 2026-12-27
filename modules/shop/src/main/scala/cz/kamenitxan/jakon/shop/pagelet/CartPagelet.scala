@@ -89,7 +89,11 @@ class CartPagelet extends AbstractPagelet {
 	def updateCart(ctx: Context, data: UpdateData)(implicit conn: Connection): mutable.Map[String, Any] = {
 		val itemIdOpt = Option(data.itemId).filter(_.nonEmpty).flatMap(s => Try(s.toInt).toOption)
 		val qty = Option(data.quantity).filter(_.nonEmpty).flatMap(s => Try(s.toInt).toOption).getOrElse(0)
-		itemIdOpt.foreach(id => CartService.updateItemQuantity(id, qty))
+		// only items of visitor's own cart can be changed
+		val cartOpt = Option(ctx.cookie(CART_COOKIE)).filter(_.nonEmpty).flatMap(CartService.findCartByToken)
+		for (cart <- cartOpt; itemId <- itemIdOpt) {
+			CartService.updateItemQuantity(cart.id, itemId, qty)
+		}
 		redirect(ctx, "/cart")
 		mutable.Map.empty
 	}

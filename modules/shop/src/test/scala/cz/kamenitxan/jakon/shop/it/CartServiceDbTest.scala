@@ -53,10 +53,22 @@ class CartServiceDbTest extends AnyFunSuite with ShopDbSupport {
 		withConn(implicit conn => {
 			val cart = CartService.getOrCreateCart(unique("token"))
 			val item = CartService.addItem(cart.id, createProduct().id, 1)
-			CartService.updateItemQuantity(item.id, 7)
+			CartService.updateItemQuantity(cart.id, item.id, 7)
 			assert(CartService.getItems(cart.id).head.quantity == 7)
-			CartService.updateItemQuantity(item.id, 0)
+			CartService.updateItemQuantity(cart.id, item.id, 0)
 			assert(CartService.getItems(cart.id).isEmpty)
+		})
+	}
+
+	test("item can't be changed or removed through another cart") {
+		withConn(implicit conn => {
+			val cart = CartService.getOrCreateCart(unique("token"))
+			val otherCart = CartService.getOrCreateCart(unique("token"))
+			val item = CartService.addItem(cart.id, createProduct().id, 2)
+			CartService.updateItemQuantity(otherCart.id, item.id, 7)
+			CartService.updateItemQuantity(otherCart.id, item.id, 0)
+			CartService.removeItem(otherCart.id, item.id)
+			assert(CartService.getItems(cart.id).map(_.quantity) == Seq(2))
 		})
 	}
 

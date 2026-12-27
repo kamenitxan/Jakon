@@ -45,7 +45,7 @@ object CartService {
 		existing match {
 			case Some(item) =>
 				val newQty = item.quantity + quantity
-				updateItemQuantity(item.id, newQty)
+				updateItemQuantity(cartId, item.id, newQty)
 				item.quantity = newQty
 				item
 			case None =>
@@ -80,22 +80,26 @@ object CartService {
 		items.headOption
 	}
 
-	def updateItemQuantity(cartItemId: Int, quantity: Int)(implicit conn: Connection): Unit = {
+	/** Changes quantity of an item in the given cart. Item of any other cart is left untouched. */
+	def updateItemQuantity(cartId: Int, cartItemId: Int, quantity: Int)(implicit conn: Connection): Unit = {
 		if (quantity <= 0) {
-			removeItem(cartItemId)
+			removeItem(cartId, cartItemId)
 		} else {
-			val sql = "UPDATE CartItem SET quantity = ? WHERE id = ?"
+			val sql = "UPDATE CartItem SET quantity = ? WHERE id = ? AND cart_id = ?"
 			val stmt = conn.prepareStatement(sql)
 			stmt.setInt(1, quantity)
 			stmt.setInt(2, cartItemId)
+			stmt.setInt(3, cartId)
 			stmt.executeUpdate()
 		}
 	}
 
-	def removeItem(cartItemId: Int)(implicit conn: Connection): Unit = {
-		val sql = "DELETE FROM CartItem WHERE id = ?"
+	/** Removes an item from the given cart. Item of any other cart is left untouched. */
+	def removeItem(cartId: Int, cartItemId: Int)(implicit conn: Connection): Unit = {
+		val sql = "DELETE FROM CartItem WHERE id = ? AND cart_id = ?"
 		val stmt = conn.prepareStatement(sql)
 		stmt.setInt(1, cartItemId)
+		stmt.setInt(2, cartId)
 		stmt.executeUpdate()
 	}
 
