@@ -2,12 +2,12 @@ package jakontest.webui
 
 import cz.kamenitxan.jakon.core.configuration.{DeployMode, Settings}
 import cz.kamenitxan.jakon.core.database.DBHelper
-import cz.kamenitxan.jakon.core.model.{AclRule, JakonUser, KeyValueEntity}
+import cz.kamenitxan.jakon.core.model.{AclRule, JakonObject, JakonUser, KeyValueEntity, Page}
 import cz.kamenitxan.jakon.core.service.UserService
 import cz.kamenitxan.jakon.utils.security.{AuthUtils, CsrfProtection}
 import jakontest.test.HttpBrowser
 import jakontest.test.HttpBrowser.location
-import jakontest.utils.entity.{TestM2MOwner, TestM2MTag, TestObject}
+import jakontest.utils.entity.{TestM2MOwner, TestM2MTag, TestObject, TestStandaloneFk}
 import org.scalatest.DoNotDiscover
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -30,11 +30,12 @@ class AdminAccessTest extends AnyFunSuite {
 		res
 	})
 
-	private def createUser(adminAllowed: Boolean, enabled: Boolean = true, masterAdmin: Boolean = false): JakonUser = {
+	private def createUser(adminAllowed: Boolean, enabled: Boolean = true, masterAdmin: Boolean = false, allowed: Seq[Class[?]] = Seq.empty): JakonUser = {
 		val acl = new AclRule
 		acl.name = unique("acl")
 		acl.adminAllowed = adminAllowed
 		acl.masterAdmin = masterAdmin
+		allowed.foreach(c => acl.allowedControllers.add(c.getCanonicalName))
 		acl.create()
 
 		val user = new JakonUser
@@ -135,6 +136,80 @@ class AdminAccessTest extends AnyFunSuite {
 		assert(browser.post(s"/admin/object/TestObject/${obj.id}", "string" -> "changed").body().contains(unauthorized))
 		assert(browser.get(s"/admin/object/delete/TestObject/${obj.id}").body().contains(unauthorized))
 		assert(queryInt("SELECT COUNT(*) FROM JakonObject WHERE id = ?", obj.id) == 1)
+	}
+
+	test("object of another type can not be changed or deleted") {
+		val user = createUser(adminAllowed = true, allowed = Seq(classOf[TestM2MTag]))
+		val victim = createUser(adminAllowed = true)
+		val browser = loggedIn(user)
+
+		assert(browser.get(s"/admin/object/delete/TestM2MTag/${victim.id}").statusCode() == 404)
+		assert(queryInt("SELECT COUNT(*) FROM JakonUser WHERE id = ?", victim.id) == 1)
+		assert(browser.post(s"/admin/object/TestM2MTag/${victim.id}", "published" -> "false", "url" -> "changed").statusCode() == 404)
+		assert(queryInt("SELECT COUNT(*) FROM JakonObject WHERE published = 1 AND id = ?", victim.id) == 1)
+
+		// allowed type still can be changed and deleted
+		val obj = createTag("original")
+		assert(browser.post(s"/admin/object/TestM2MTag/${obj.id}", "name" -> "changed").statusCode() == 302)
+		assert(queryInt("SELECT COUNT(*) FROM TestM2MTag WHERE name = 'changed' AND id = ?", obj.id) == 1)
+		assert(browser.get(s"/admin/object/delete/TestM2MTag/${obj.id}").statusCode() == 302)
+		assert(queryInt("SELECT COUNT(*) FROM JakonObject WHERE id = ?", obj.id) == 0)
+	}
+
+	test("order of objects can not be changed without access to them") {
+		def createPage(): Page = {
+			val page = new Page
+			page.title = unique("page")
+			page.create()
+			page
+		}
+		def order(page: Page): Int = queryInt("SELECT objectOrder FROM Page WHERE id = ?", page.id)
+		def position(page: Page): Int = queryInt("SELECT COUNT(*) FROM Page WHERE objectOrder <= (SELECT objectOrder FROM Page WHERE id = ?)", page.id)
+
+		createPage()
+		val page = createPage()
+		val original = order(page)
+		val path = s"/admin/object/moveUp/Page/${page.id}?currentOrder=${position(page)}"
+
+		val unauthorized = loggedIn(createUser(adminAllowed = true)).get(path)
+		assert(unauthorized.body().contains("You are not permitted to access Page"))
+		assert(order(page) == original)
+
+		val browser = loggedIn(createUser(adminAllowed = true, allowed = Seq(classOf[Page])))
+		assert(browser.get(path).statusCode() == 302)
+		assert(order(page) < original)
+		assert(browser.get("/admin/object/moveUp/Page/999999?currentOrder=2").statusCode() == 404)
+	}
+
+	test("change of standalone object does not affect other object with the same id") {
+		// JakonObject row with the same id belongs to another object
+		def createStandalone(): TestStandaloneFk = {
+			val obj = new TestStandaloneFk
+			obj.name = unique("standalone")
+			obj.create()
+			obj
+		}
+		def publishedWithSameId(obj: JakonObject): Int = queryInt("SELECT COUNT(*) FROM JakonObject WHERE published = 1 AND id = ?", obj.id)
+		def count(obj: JakonObject): Int = queryInt("SELECT COUNT(*) FROM TestStandaloneFk WHERE id = ?", obj.id)
+
+		val browser = loggedIn(createUser(adminAllowed = true, allowed = Seq(classOf[TestStandaloneFk])))
+		var obj = createStandalone()
+		while (publishedWithSameId(obj) == 0) obj = createStandalone()
+
+		val name = unique("changed")
+		assert(browser.post(s"/admin/object/TestStandaloneFk/${obj.id}", "name" -> name, "published" -> "false").statusCode() == 302)
+		assert(queryInt("SELECT id FROM TestStandaloneFk WHERE name = ?", name) == obj.id)
+		assert(publishedWithSameId(obj) == 1)
+
+		assert(browser.get(s"/admin/object/delete/TestStandaloneFk/${obj.id}").statusCode() == 302)
+		assert(count(obj) == 0)
+		assert(publishedWithSameId(obj) == 1)
+
+		var direct = createStandalone()
+		while (publishedWithSameId(direct) == 0) direct = createStandalone()
+		direct.delete()
+		assert(count(direct) == 0)
+		assert(publishedWithSameId(direct) == 1)
 	}
 
 	test("login of unknown, disabled and non admin user does not enter administration") {

@@ -179,15 +179,13 @@ object ObjectController {
 				"objectName" -> objectName
 			), UNAUTHORIZED_TMPL)
 		}
-		var obj: JakonObject = null
-		if (objectId.nonEmpty) {
-			implicit val conn: Connection = DBHelper.getConnection
-			val stmt = conn.prepareStatement("SELECT id FROM JakonObject WHERE id = ?")
-			stmt.setInt(1, objectId.get)
-			obj = Option(DBHelper.selectSingle(stmt, objectClass).entity).getOrElse(objectClass.getDeclaredConstructor().newInstance())
-			conn.close()
+		var obj: JakonObject = if (objectId.nonEmpty) {
+			DBHelper.withDbConnection(implicit conn => findById(objectClass, objectId.get)).orNull
 		} else {
-			obj = objectClass.getDeclaredConstructor().newInstance()
+			objectClass.getDeclaredConstructor().newInstance()
+		}
+		if (obj == null) {
+			return notFound(ctx)
 		}
 
 		val formData: Map[Field, String] = if (objectId.nonEmpty) {
@@ -312,8 +310,13 @@ object ObjectController {
 			), UNAUTHORIZED_TMPL)
 		}
 
-		val conn = DBHelper.getConnection
+		implicit val conn: Connection = DBHelper.getConnection
 		try {
+			val obj = findById(objectClass, objectId)
+			if (obj.isEmpty) {
+				return notFound(ctx)
+			}
+
 			// Block deletion if referenced by any KeyValueEntity
 			val refStmt = conn.prepareStatement("SELECT id FROM KeyValueEntity WHERE value = ?")
 			refStmt.setString(1, objectId.toString)
@@ -325,7 +328,7 @@ object ObjectController {
 			}
 
 			// language=SQL
-			val stmt = conn.prepareStatement("DELETE FROM JakonObject WHERE id = ?")
+			val stmt = conn.prepareStatement(s"DELETE FROM ${if (obj.get.isStandAlone) objectName else "JakonObject"} WHERE id = ?")
 			stmt.setInt(1, objectId)
 			stmt.executeUpdate()
 		} finally {
@@ -334,6 +337,18 @@ object ObjectController {
 
 		ctx.redirect(ObjectPath + objectName)
 		new cz.kamenitxan.jakon.webui.Context(Map[String, Any](), ListTmpl)
+	}
+
+	/** Finds object only among objects of given class, because permissions are checked for that class. Only id is loaded. */
+	private def findById(objectClass: Class[? <: JakonObject], id: Int)(implicit conn: Connection): Option[JakonObject] = {
+		val stmt = conn.prepareStatement(s"SELECT id FROM ${objectClass.getSimpleName} WHERE id = ?")
+		stmt.setInt(1, id)
+		Option(DBHelper.selectSingle(stmt, objectClass).entity)
+	}
+
+	private def notFound(ctx: Context): cz.kamenitxan.jakon.webui.Context = {
+		ctx.status(404)
+		new cz.kamenitxan.jakon.webui.Context(Map[String, Any](), "errors/404")
 	}
 
 	private def isAuthorized(objectClass: Class[?]): Boolean = {
@@ -352,6 +367,11 @@ object ObjectController {
 		val order = ctx.queryParam("currentOrder").toOptInt
 
 		implicit val objectClass: Class[? <: JakonObject] = DBHelper.getDaoClasses.filter(c => c.getSimpleName.equals(objectName)).head
+		if (!isAuthorized(objectClass)) {
+			return new cz.kamenitxan.jakon.webui.Context(Map[String, Any](
+				"objectName" -> objectName
+			), UNAUTHORIZED_TMPL)
+		}
 		if (!objectClass.getInterfaces.contains(classOf[Ordered])) {
 			PageContext.getInstance().messages += new Message(MessageSeverity.ERROR, "OBJECT_NOT_ORDERED")
 			redirect(ctx, ObjectPath + objectName)
@@ -364,6 +384,9 @@ object ObjectController {
 				val ps = conn.prepareStatement("SELECT * FROM " + objectName + " WHERE id = ?")
 				ps.setInt(1, objectId.get)
 				val obj = DBHelper.selectSingleDeep(ps).asInstanceOf[JakonObject & Ordered]
+				if (obj == null) {
+					return notFound(ctx)
+				}
 				// updateOrder already persists the new objectOrder to the DB, a full obj.update() would be redundant
 				obj.updateOrder(newOrder)
 			} finally {

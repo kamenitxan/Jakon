@@ -29,6 +29,9 @@ abstract class JakonObject(implicit s: sourcecode.FullName) extends BaseEntity {
 
 	def createUrl: String = url
 
+	/** Standalone object has its own id sequence, JakonObject row with the same id belongs to another object. */
+	final def isStandAlone: Boolean = objectSettings != null && objectSettings.standAlone
+
 
 	final def executeInsert(stmt: PreparedStatement): Int = {
 		val affectedRows = stmt.executeUpdate
@@ -57,7 +60,7 @@ abstract class JakonObject(implicit s: sourcecode.FullName) extends BaseEntity {
 		val conn = DBHelper.getConnection
 		conn.setAutoCommit(false)
 		try {
-			if (objectSettings != null && objectSettings.standAlone) {
+			if (isStandAlone) {
 				createObject(conn)
 			} else {
 				val joSQL = "INSERT INTO JakonObject (url, published, childClass) VALUES (?, ?, ?)"
@@ -116,12 +119,14 @@ abstract class JakonObject(implicit s: sourcecode.FullName) extends BaseEntity {
 		val conn = DBHelper.getConnection
 		conn.setAutoCommit(false)
 		try {
-			val joSQL = "UPDATE JakonObject SET url = ?, published = ? WHERE id = ?"
-			val stmt = conn.prepareStatement(joSQL)
-			stmt.setString(1, createUrl)
-			stmt.setBoolean(2, published)
-			stmt.setInt(3, id)
-			stmt.executeUpdate()
+			if (!isStandAlone) {
+				val joSQL = "UPDATE JakonObject SET url = ?, published = ? WHERE id = ?"
+				val stmt = conn.prepareStatement(joSQL)
+				stmt.setString(1, createUrl)
+				stmt.setBoolean(2, published)
+				stmt.setInt(3, id)
+				stmt.executeUpdate()
+			}
 			updateObject(id, conn)
 			afterUpdate()
 			afterAll()
@@ -148,7 +153,8 @@ abstract class JakonObject(implicit s: sourcecode.FullName) extends BaseEntity {
 	}
 
 	def delete(): Unit = {
-		val sql = "DELETE FROM JakonObject WHERE id = ?"
+		val table = if (isStandAlone) getClass.getSimpleName else "JakonObject"
+		val sql = s"DELETE FROM $table WHERE id = ?"
 		DBHelper.withDbConnection(conn => {
 			val stmt = conn.prepareStatement(sql)
 			stmt.setInt(1, id)
