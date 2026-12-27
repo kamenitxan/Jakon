@@ -1,7 +1,7 @@
 package jakontest.core.pagelet
 
 import cz.kamenitxan.jakon.core.dynamic.{AbstractPagelet, Get, Pagelet, Post}
-import cz.kamenitxan.jakon.validation.validators.NotEmpty
+import cz.kamenitxan.jakon.validation.validators.{NotEmpty, Positive}
 import io.javalin.http.Context
 
 import scala.collection.mutable
@@ -31,6 +31,6 @@ class TestValidationPagelet extends AbstractPagelet {
 	}
 }
 
-case class TestValidatedData(@NotEmpty name: String, count: Int)
+case class TestValidatedData(@NotEmpty name: String, @Positive count: Int)
 
 case class TestPrimitiveData(b: Boolean, c: Char, by: Byte, s: Short, i: Int, l: Long, f: Float, d: Double)

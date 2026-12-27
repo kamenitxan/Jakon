@@ -41,7 +41,6 @@ object CartService {
 
 	/** Adds product to cart. Variant of a product is a standalone product, so productId identifies the chosen variant. */
 	def addItem(cartId: Int, productId: Int, quantity: Int)(implicit conn: Connection): CartItem = {
-		if (quantity < 1) throw new IllegalArgumentException(s"Invalid quantity $quantity of product $productId")
 		val existing = findItem(cartId, productId)
 		existing match {
 			case Some(item) =>

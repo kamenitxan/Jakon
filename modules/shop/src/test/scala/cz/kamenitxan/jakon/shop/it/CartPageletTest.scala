@@ -106,8 +106,7 @@ class CartPageletTest extends ShopHttpTestBase {
 	test("negative quantity in query string is refused") {
 		val browser = new Browser
 		val product = createProduct()
-		// validation checks only form params
-		browser.post("/cart/add?quantity=-10", "productId" -> product.id.toString)
+		assertRedirect(browser.post("/cart/add?quantity=-10", "productId" -> product.id.toString), "/cart/add")
 		assert(queryInt("SELECT COUNT(*) FROM CartItem WHERE product_id = ?", product.id) == 0)
 	}
 

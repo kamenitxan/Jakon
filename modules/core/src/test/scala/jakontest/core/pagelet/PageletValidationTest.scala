@@ -31,6 +31,20 @@ class PageletValidationTest extends AnyFunSuite {
 		assert(location(resp).startsWith("/validationPagelet/save"))
 	}
 
+	test("query params are validated too") {
+		val invalid = browser.post("/validationPagelet/save?count=-3", "name" -> "abc")
+		assert(invalid.statusCode() == 302)
+		assert(location(invalid) == "/validationPagelet/save")
+		// empty form param is replaced by query param
+		val emptyFormParam = browser.post("/validationPagelet/save?count=-3", "name" -> "abc", "count" -> "")
+		assert(emptyFormParam.statusCode() == 302)
+		val valid = browser.post("/validationPagelet/save?name=abc&count=3")
+		assert(valid.body() == "saved-abc-3")
+		// form param has priority
+		val both = browser.post("/validationPagelet/save?count=-3", "name" -> "abc", "count" -> "3")
+		assert(both.body() == "saved-abc-3")
+	}
+
 	test("valid data are passed to pagelet with path param") {
 		val resp = browser.post("/cs/langPagelet/save", "name" -> "abc", "count" -> "3")
 		assert(resp.body() == "saved-cs-abc")

@@ -13,7 +13,7 @@ import cz.kamenitxan.jakon.webui.controller.pagelets.AbstractAdminPagelet
 import cz.kamenitxan.jakon.webui.entity.CustomControllerInfo
 import io.javalin.http.{Context, Handler}
 
-import java.lang.reflect.Method
+import java.lang.reflect.{Field, Method}
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.sql.Connection
@@ -119,7 +119,7 @@ object PageletInitializer {
 
 				val dataClass = getDataClass(m)
 				if (post.validate() && dataClass.isDefined) {
-					val formData = EntityValidator.createFormData(ctx, dataClass.get)
+					val formData = createFormData(dataClass.get, ctx)
 					EntityValidator.validate(dataClass.get.getSimpleName, formData) match {
 						case Left(result) =>
 							if ("true".equals(ctx.queryParam(METHOD_VALIDATE))) {
@@ -239,19 +239,33 @@ object PageletInitializer {
 		}
 	}
 
+	/**
+	 * Request value of pagelet data class field. Form param has priority over query param.
+	 * Used for both validation and creation of data object, so only validated values get to the pagelet.
+	 */
+	private def getRequestValue(f: Field, ctx: Context): Option[String] = {
+		val paramName = EntityValidator.getParamName(f)
+		if (ctx.formParam(paramName) != null && ctx.formParam(paramName).nonEmpty) {
+			Option(ctx.formParam(paramName))
+		} else if (!ctx.queryParams(paramName).isEmpty) {
+			Option(ctx.queryParams(paramName).asScala.mkString("\r\n"))
+		} else {
+			None
+		}
+	}
+
+	/** Values for validation. Param sent without value is validated as empty string, missing param as null. */
+	private def createFormData(t: Class[?], ctx: Context): Map[Field, String] = {
+		t.getDeclaredFields.map(f => {
+			f -> getRequestValue(f, ctx).getOrElse(ctx.formParam(EntityValidator.getParamName(f)))
+		}).toMap
+	}
+
 	/** Creates pagelet case class data object from form and query params */
 	private def createDataObject(t: Class[?], ctx: Context, pagelet: AnyRef): AnyRef = {
 		val values: Map[String, Any] = t.getDeclaredFields.flatMap(f => {
 			try {
-				val paramName = EntityValidator.getParamName(f)
-				val value = if (ctx.formParam(paramName) != null && ctx.formParam(paramName).nonEmpty) {
-					Option(ctx.formParam(paramName))
-				} else if (!ctx.queryParams(paramName).isEmpty) {
-					Option(ctx.queryParams(paramName).asScala.mkString("\r\n"))
-				} else {
-					None
-				}
-				value.map(v => f.getName -> v.conform(f))
+				getRequestValue(f, ctx).map(v => f.getName -> v.conform(f))
 			} catch {
 				case ex: Exception =>
 					Logger.error("Exception when setting pagelet data value", ex)
