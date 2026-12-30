@@ -24,6 +24,10 @@ trait OauthProvider {
 		if (user == null) {
 			PageContext.getInstance().messages += new Message(MessageSeverity.ERROR, "WRONG_EMAIL_OR_PASSWORD")
 			false
+		} else if (!user.enabled) {
+			Logger.info("User " + user.username + " is not enabled")
+			PageContext.getInstance().messages += new Message(MessageSeverity.ERROR, "USER_NOT_ENABLED")
+			false
 		} else {
 			Logger.info("User " + user.username + " logged in")
 			AuthUtils.logIn(ctx, user)
@@ -31,11 +35,9 @@ trait OauthProvider {
 		}
 	}
 
-	/** Address the provider redirects back to, handled by [[OauthLoginRouter]]. Must match the one registered at the provider. */
-	protected def callbackUrl: String = {
-		val port = if (Settings.getPort != 80) s":${Settings.getPort}" else ""
-		s"http://${Settings.getHostname}$port/admin/login/oauth?provider=${this.getClass.getSimpleName}"
-	}
+	/** Address the provider redirects back to, handled by [[OauthLoginRouter]]. Must match the one registered at the provider.
+	 * Providers are used only behind HTTPS proxy, so the port of the application is not part of it. */
+	protected def callbackUrl: String = s"https://${Settings.getHostname}/admin/login/oauth?provider=${this.getClass.getSimpleName}"
 
 	protected def getSecretState(ctx: Context): String = {
 		val secretState = this.getClass.getSimpleName + new Random().nextInt(99999)

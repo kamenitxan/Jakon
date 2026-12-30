@@ -1,6 +1,8 @@
 package jakontest.utils
 
 import cz.kamenitxan.jakon.core.database.DBHelper
+import cz.kamenitxan.jakon.core.model.JakonUser
+import cz.kamenitxan.jakon.core.service.AclRuleService
 import cz.kamenitxan.jakon.utils.PageContext
 import cz.kamenitxan.jakon.utils.security.AesEncryptor
 import cz.kamenitxan.jakon.utils.security.oauth.Google.createAuthUrl
@@ -27,6 +29,8 @@ class SecurityTest extends TestBase with MockFactory {
 		override def handleAuthResponse(ctx: Context)(implicit conn: Connection): Boolean = {
 			logIn(ctx, email)
 		}
+
+		def callback: String = callbackUrl
 	}
 
 	test("encrypt&decrypt") { _ =>
@@ -62,6 +66,31 @@ class SecurityTest extends TestBase with MockFactory {
 		provider.authInfo(fakeReq, "")
 		provider.handleAuthResponse(fakeReq)(DBHelper.getConnection)
 		PageContext.destroy()
+	}
+
+	test("disabled user can not log in through provider") { _ =>
+		PageContext.init(fakeReq)
+		try {
+			DBHelper.withDbConnection(implicit conn => {
+				val user = new JakonUser()
+				user.username = "oauthDisabled"
+				user.email = s"oauth${System.nanoTime()}@test.test"
+				user.password = "password"
+				user.acl = AclRuleService.getByName("Admin").get
+				user.enabled = false
+				user.create()
+
+				val provider = new TestOauthProvider(user.email)
+				assert(!provider.handleAuthResponse(fakeReq))
+				assert(PageContext.getInstance().messages.exists(_.text == "USER_NOT_ENABLED"))
+
+				user.enabled = true
+				user.update()
+				assert(provider.handleAuthResponse(fakeReq))
+			})
+		} finally {
+			PageContext.destroy()
+		}
 	}
 
 }
