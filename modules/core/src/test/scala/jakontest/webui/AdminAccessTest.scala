@@ -223,6 +223,19 @@ class AdminAccessTest extends AnyFunSuite {
 		assert(location(browser.login(nonAdmin.email, Password)).isEmpty)
 	}
 
+	test("login does not reveal whether the account exists") {
+		val browser = new HttpBrowser(Some("203.0.113.5"))
+		val enabled = createUser(adminAllowed = true)
+		val disabled = createUser(adminAllowed = true, enabled = false)
+
+		val wrongPassword = browser.login(enabled.email, "wrong").body()
+		assert(browser.login(unique("unknown") + "@example.com", "wrong").body() == wrongPassword)
+		assert(browser.login(disabled.email, "wrong").body() == wrongPassword)
+		// owner of disabled account still gets the reason
+		assert(browser.login(disabled.email, Password).body() != wrongPassword)
+	}
+
+
 	private def loadUser(id: Int): JakonUser = DBHelper.withDbConnection(implicit conn => UserService.getById(id))
 
 	private def loggedIn(user: JakonUser): HttpBrowser = {

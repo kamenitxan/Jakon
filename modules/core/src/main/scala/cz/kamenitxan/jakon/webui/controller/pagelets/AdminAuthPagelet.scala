@@ -57,16 +57,14 @@ class AdminAuthPagelet extends AbstractAdminPagelet {
 			implicit val conn: Connection = DBHelper.getConnection
 			try {
 				val user = UserService.getByEmail(email)
-				if (user == null) {
-					Logger.info("User " + email + " not found when logging in")
+				if (user == null || !AuthUtils.checkPassword(password, user.password)) {
 					PageContext.getInstance().messages += new Message(MessageSeverity.ERROR, "WRONG_EMAIL_OR_PASSWORD")
-					return model
-				}
-
-				if (!user.enabled) {
+					Logger.info("User " + email + " not found or failed to provide correct password")
+				} else if (!user.enabled) {
+					// only who knows the password can find out that the account is disabled
 					PageContext.getInstance().messages += new Message(MessageSeverity.ERROR, "USER_NOT_ENABLED")
 					Logger.debug("User " + user.username + " is not enabled")
-				} else if (AuthUtils.checkPassword(password, user.password)) {
+				} else {
 					if (Settings.getDeployMode == DeployMode.PRODUCTION && user.acl.masterAdmin && password == "admin") {
 						PageContext.getInstance().addMessage(MessageSeverity.WARNING, "DEFAULT_ADMIN_PASSWORD")
 						ctx.sessionAttribute(PageContext.MESSAGES_KEY, PageContext.getInstance().messages)
@@ -82,9 +80,6 @@ class AdminAuthPagelet extends AbstractAdminPagelet {
 					} else {
 						PageContext.getInstance().messages += new Message(MessageSeverity.ERROR, "ADMIN_NOT_ALLOWED")
 					}
-				} else { // wrong password
-					PageContext.getInstance().messages += new Message(MessageSeverity.ERROR, "WRONG_EMAIL_OR_PASSWORD")
-					Logger.info("User " + user.username + " failed to provide correct password")
 				}
 			} finally {
 				conn.close()
